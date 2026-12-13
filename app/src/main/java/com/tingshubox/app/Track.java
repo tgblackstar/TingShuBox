@@ -1,6 +1,5 @@
 package com.tingshubox.app;
 
-import android.net.Uri;
 import org.json.JSONObject;
 
 public final class Track {
@@ -8,7 +7,21 @@ public final class Track {
     public final String title;
     public final String sourceUri;
 
+    public final int seconds;
+    final long playCount;
+    final String created;
+
     public Track(int number, String title, String sourceUri) {
+        this(number, title, sourceUri, 0);
+    }
+
+    public Track(int number, String title, String sourceUri, int seconds) {
+        this(number,title,sourceUri,seconds,-1,"");
+    }
+    private Track(int number,String title,String sourceUri,int seconds,long plays,String created) {
+        this.playCount=plays;
+        this.created=created;
+        this.seconds = seconds;
         this.number = number;
         this.title = title == null ? "" : title;
         this.sourceUri = sourceUri == null ? "" : sourceUri;
@@ -19,16 +32,7 @@ public final class Track {
         if (number <= 0) number = fallbackNumber;
         String title = item.optString("title", "");
         if (title.isEmpty()) title = "第" + number + "集";
-        return new Track(number, title, "");
-    }
-
-    public String url(String remoteAlbumId) {
-        if (!sourceUri.isEmpty()) return sourceUri;
-        return new Uri.Builder()
-                .scheme("https").authority("api.365ting.com")
-                .appendPath("tingyou").appendPath("stream")
-                .appendQueryParameter("album", remoteAlbumId)
-                .appendQueryParameter("idx", String.valueOf(number))
-                .build().toString();
+        return new Track(number, title, Catalog275.HOST + "/api/audio/" + item.optLong("id"), item.optInt("duration"),
+                item.optLong("play_count",-1),item.optString("created_at",""));
     }
 }

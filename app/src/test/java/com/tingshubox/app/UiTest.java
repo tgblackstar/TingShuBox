@@ -1,0 +1,195 @@
+package com.tingshubox.app;
+import org.junit.*;
+import static org.junit.Assert.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import android.content.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.lang.reflect.*;
+@RunWith(RobolectricTestRunner.class) @Config(sdk=31,qualifiers="zh-rCN-w360dp-h760dp-xxhdpi")
+public class UiTest {
+ MainActivity a;
+ SharedPreferences prefs;
+ Book b=new Book("album:12","旅行故事","晨曦","行者","",512);
+ Track t=new Track(10,"故事章节","https://example.org/audio/10",600);
+ Object f(String key)throws Exception{
+    Field field=MainActivity.class.getDeclaredField(key);field.setAccessible(true);return field.get(a);
+ }
+ View find(View v,String text){
+    if(v.getVisibility()!=View.VISIBLE)return null;
+    if(v instanceof TextView && text.contentEquals(((TextView)v).getText()))return v;
+    if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++){
+        View found=find(((ViewGroup)v).getChildAt(i),text);if(found!=null)return found;
+    }
+    return null;
+ }
+ void click(String text)throws Exception{
+    View v=find((View)f("root"),text);assertNotNull(text,v);
+    while(!v.isClickable())v=(View)v.getParent();
+    assertTrue(v.performClick());
+ }
+ void layout()throws Exception{
+    View root=(View)f("root");
+    root.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(2112,View.MeasureSpec.EXACTLY));
+    root.layout(0,0,1080,2112);
+ }
+ @Before public void setup(){
+    prefs=RuntimeEnvironment.getApplication().getSharedPreferences("tingbox_library",0);
+    prefs.edit().clear().putString("last_query","测试").putString("shelf",Listening.encode(List.of(b))).putLong("sync_picks",System.currentTimeMillis()).putLong("sync_popular",System.currentTimeMillis()).apply();
+ }
+ @Test public void history(){
+    Listening.save(prefs,b,t,9,267812,600000,true);
+    Listening.save(prefs,b,t,9,279102,600000,true);
+    Book c=Listening.local(t);Listening.save(prefs,c,t,0,340,10000,true);
+    assertEquals(2,Listening.read(prefs,Listening.KEY).size());
+    assertEquals(c.id,Listening.read(prefs,Listening.KEY).get(0).id);
+    assertEquals(0,new Listening.Entry(prefs,b).resolve(List.of(t)));
+    assertEquals(279102,new Listening.Entry(prefs,b).position);
+    Listening.forget(prefs,c.id);
+    assertEquals(1,Listening.read(prefs,Listening.KEY).size());
+    assertEquals(0,new Listening.Entry(prefs,c).position);
+    Listening.forget(prefs,null);
+    assertTrue(Listening.read(prefs,Listening.KEY).isEmpty());
+    assertEquals(1,Listening.read(prefs,"shelf").size());
+ }
+ @Test public void nav()throws Exception{
+    Listening.save(prefs,b,t,9,267812,600000,true);
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        ListView list=(ListView)f("list");
+        assertEquals("HOME",f("page").toString());
+        assertEquals("",((EditText)f("searchInput")).getText().toString());
+        assertFalse(prefs.contains("last_query"));
+        assertTrue(list.getCount()>=11);
+        click("热门");layout();assertEquals(11,list.getCount());
+        click("推荐");layout();assertEquals(21,list.getCount());
+        click("订阅");layout();assertEquals(1,list.getCount());
+        assertNotNull(find(list,"旅行故事"));
+        click("历史");layout();assertEquals(1,list.getCount());assertNotNull(find(list,"故事章节"));
+        assertNotNull(find(list,"续听"));
+        click("本地");layout();assertEquals(0,list.getCount());
+        a.onBackPressed();layout();assertEquals("HOME",f("page").toString());
+        list.performItemClick(list.getChildAt(1),1,1);layout();
+        assertEquals("ALBUM",f("page").toString());
+        click("＋ 订阅");assertEquals(2,Listening.read(prefs,"shelf").size());
+        a.onBackPressed();layout();assertEquals("HOME",f("page").toString());
+        click("订阅");layout();assertEquals(2,list.getCount());
+    }
+ }
+ @Test public void categories() throws Exception {
+    SharedPreferences tp=RuntimeEnvironment.getApplication().getSharedPreferences("topic_books",0);
+    tp.edit().clear()
+        .putString("topic_玄幻奇幻_0",Listening.encode(List.of(b)))
+        .putLong("topic_玄幻奇幻_0_time",System.currentTimeMillis())
+        .putInt("topic_玄幻奇幻_0_next",2)
+        .putString("topic_玄幻奇幻_1",Listening.encode(List.of(b.withCount(312))))
+        .putLong("topic_玄幻奇幻_1_time",System.currentTimeMillis())
+        .putString("topic_单田芳_0",Listening.encode(List.of(new Book("album:14","隋唐演义","单田芳","","",100))))
+        .putLong("topic_单田芳_0_time",System.currentTimeMillis()).apply();
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        EditText input=(EditText)f("searchInput");
+        input.setText("正在输入");
+        click("分类");layout();
+        assertEquals("TOPICS",f("page").toString());
+        ScrollView directory=(ScrollView)f("directory");
+        assertEquals(View.VISIBLE,directory.getVisibility());
+        assertNotNull(find(directory,"36 项"));assertNotNull(find(directory,"17 项"));
+        Set<String> labels=new HashSet<>();
+        for(Topics.Topic t:Topics.ALL){
+            assertTrue(labels.add(t.label));
+            View button=find(directory,t.label);
+            assertNotNull(t.label,button); assertTrue(button.isClickable());
+            assertTrue(t.label,button.getWidth()>0);
+        }
+        assertEquals(53,labels.size());
+        click("玄幻奇幻");layout();
+        assertEquals("BROWSE",f("page").toString());
+        ListView list=(ListView)f("list");
+        assertEquals(2,list.getCount());assertNotNull(find(list,"更多专辑"));
+        click("玄幻奇幻 ▾");
+        android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        dialog.getListView().performItemClick(null,1,1);
+        layout();assertEquals(1,list.getCount());
+        assertEquals(312,((Book)list.getAdapter().getItem(0)).count);
+        list.performItemClick(list.getChildAt(0),0,0);layout();
+        assertEquals("ALBUM",f("page").toString());
+        a.onBackPressed();layout();assertEquals("BROWSE",f("page").toString());
+        assertEquals(1,f("part"));
+        a.onBackPressed();layout();assertEquals("TOPICS",f("page").toString());
+        directory.scrollTo(0,5000);
+        assertTrue(directory.getScrollY()>0);
+        click("单田芳");layout();assertNotNull(find(list,"隋唐演义"));
+        a.onBackPressed();layout();assertEquals("TOPICS",f("page").toString());
+        click("未分类");layout();
+        assertTrue(list.getCount()>0);
+        a.onBackPressed();layout();a.onBackPressed();layout();
+        assertEquals("HOME",f("page").toString());
+        assertEquals("正在输入",input.getText().toString());
+    }
+ }
+ private void assertCleanBrowse()throws Exception{
+    ViewGroup head=(ViewGroup)f("header");
+    assertEquals(7,head.getChildCount());
+    assertEquals(View.GONE,((View)f("status")).getVisibility());
+    assertEquals(View.GONE,((View)f("browseEmpty")).getVisibility());
+    assertEquals(head.getBottom(),((View)f("resultArea")).getTop());
+    assertNull(find(head,"补充数据"));
+    assertNull(find(head,"正在读取专辑信息"));
+ }
+ @Test public void browseSortAndFilter() throws Exception {
+    long now=System.currentTimeMillis();
+    List<Book> items=List.of(
+        new Book("album:30001","书甲","甲播音","著者甲","",20),
+        new Book("album:30002","书乙","乙播音","著者乙","",30),
+        new Book("album:30003","书丙","丙播音","著者丙","",40));
+    SharedPreferences tp=RuntimeEnvironment.getApplication().getSharedPreferences("topic_books",0);
+    tp.edit().clear().putString("topic_玄幻奇幻_0",Listening.encode(items))
+        .putLong("topic_玄幻奇幻_0_time",now).putString("topic_武侠小说_0",Listening.encode(items))
+        .putLong("topic_武侠小说_0_time",now)
+        .putString("topic_评书_全部分类_0",Listening.encode(List.of(new Book("album:14","隋唐演义","单田芳","","",100))))
+        .putLong("topic_评书_全部分类_0_time",now)
+        .putString("topic_全部分类_0",Listening.encode(items)).putLong("topic_全部分类_0_time",now).apply();
+    SharedPreferences meta=RuntimeEnvironment.getApplication().getSharedPreferences("book_metrics",0);
+    for(int i=0;i<items.size();i++){
+        BookStats s=new BookStats();
+        s.plays=new int[]{15,70,44}[i];s.checked=now;
+        s.end=new String[]{"大结局","连载中","章节"}[i];s.total=items.get(i).count;
+        s.first=new String[]{"2022-01-01","2022-03-01","2022-02-01"}[i];
+        s.last=new String[]{"2022-05-01","2022-04-01","2022-06-01"}[i];
+        meta.edit().putString(items.get(i).id,s.json().toString()).apply();
+    }
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();click("分类");layout();click("玄幻奇幻");layout();
+        ListView list=(ListView)f("list");
+        assertEquals(3,list.getCount());
+        assertNotNull(find(list,"播音：甲播音"));assertNotNull(find(list,"作者：著者甲"));
+        assertNotNull(find(list,"连载中"));
+        assertNull(find(list,"未标注"));
+        assertNull(find(list,"连载中 · 推测"));
+        click("播放最多");layout();assertCleanBrowse();assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
+        click("最近更新");layout();assertCleanBrowse();assertEquals("书丙",((Book)list.getItemAtPosition(0)).title);
+        click("最新发布");layout();assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
+        click("已完结");layout();assertCleanBrowse();assertEquals(1,list.getCount());assertEquals("书甲",((Book)list.getItemAtPosition(0)).title);
+        click("连载中");layout();assertEquals(1,list.getCount());assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
+        click("武侠小说");layout();assertEquals("武侠小说",((Topics.Topic)f("topic")).label);
+        assertEquals(2,f("statusMode"));assertEquals(3,f("sortMode"));
+        list.performItemClick(list.getChildAt(0),0,0);layout();a.onBackPressed();layout();
+        assertEquals(1,list.getCount());assertEquals(2,f("statusMode"));
+        click("全部状态");layout();click("综合排序");layout();
+        assertEquals("书甲",((Book)list.getItemAtPosition(0)).title);
+        click("评书");layout();assertCleanBrowse();assertTrue(((Topics.Topic)f("topic")).storytelling);
+        assertNotNull(find((View)f("header"),"单田芳"));
+        click("小说");layout();assertFalse(((Topics.Topic)f("topic")).storytelling);
+        assertNotNull(find((View)f("header"),"未分类"));
+        click("恐怖惊悚");layout();assertCleanBrowse();
+        assertEquals(true,f("fetching"));
+        click("播放最多");layout();assertCleanBrowse();
+        a.onBackPressed();layout();assertEquals("TOPICS",f("page").toString());
+    }
+ }
+}

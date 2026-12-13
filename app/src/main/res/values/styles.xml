@@ -1,11 +1,12 @@
 <resources>
     <style name="TingShuTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#00AB8C</item>
-        <item name="android:statusBarColor">#066957</item>
-        <item name="android:navigationBarColor">#F5F9FA</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#007C71</item>
+        <item name="android:statusBarColor">#F5F8F8</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>
+

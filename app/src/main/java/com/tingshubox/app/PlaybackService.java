@@ -16,6 +16,10 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import java.util.ArrayList;
@@ -34,6 +38,43 @@ public final class PlaybackService extends Service {
     private int count = 0;
     private float speed = 1.0f;
     private boolean foreground = false;
+    private final android.os.Handler clock = new android.os.Handler(android.os.Looper.getMainLooper());
+    private android.content.SharedPreferences prefs;
+    private Book book;
+    private List<Track> queue = new ArrayList<>();
+    private int heard = -1;
+    private boolean switching;
+
+    private final Runnable checkpoint = new Runnable() {
+        public void run() {
+            if (player == null || !player.isPlaying()) return;
+            save(false);
+            clock.postDelayed(this, 4000);
+        }
+    };
+    public Book currentBook() {
+        int i = player.getCurrentMediaItemIndex();
+        if (Listening.LOCAL.equals(albumId) && i>=0 && i<queue.size()) return Listening.local(queue.get(i));
+        return book;
+    }
+    public void save(boolean promote) {
+        if (switching || player == null) return;
+        int i = player.getCurrentMediaItemIndex();
+        if (i<0 || i>=queue.size() || (i!=heard && !player.isPlaying())) return;
+        Book b = currentBook();
+        if (b==null) return;
+        boolean newTrack = i!=heard;
+        heard=i;
+        Listening.save(prefs,b,queue.get(i),i,player.getCurrentPosition(),player.getDuration(),promote || newTrack);
+    }
+    public void forget(String id) {
+        Book active = currentBook();
+        if (active!=null && (id==null || id.equals(active.id))) {
+            heard=-1;
+            clock.removeCallbacks(checkpoint);
+        }
+        Listening.forget(prefs,id);
+    }
 
     public final class LocalBinder extends Binder {
         public PlaybackService service() { return PlaybackService.this; }
@@ -41,14 +82,34 @@ public final class PlaybackService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        prefs=getSharedPreferences("tingbox_library", MODE_PRIVATE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "有声书播放", NotificationManager.IMPORTANCE_LOW));
-        player = new ExoPlayer.Builder(this).build();
+        DataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer", Catalog275.HOST + "/book.html"));
+        DataSource.Factory baseFactory = new DefaultDataSource.Factory(this, httpFactory);
+        player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(baseFactory))
+                .build();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true);
         player.addListener(new Player.Listener() {
-            @Override public void onMediaItemTransition(MediaItem item, int reason) { updateNotification(); }
-            @Override public void onIsPlayingChanged(boolean isPlaying) { updateNotification(); }
+            @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                if (!switching && player.isPlaying()) save(true);
+                updateNotification();
+            }
+            @Override public void onIsPlayingChanged(boolean isPlaying) {
+                clock.removeCallbacks(checkpoint);
+                if (isPlaying) {
+                    save(true);
+                    clock.postDelayed(checkpoint,4000);
+                } else if (heard>=0) save(false);
+                updateNotification();
+            }
+            @Override public void onPositionDiscontinuity(Player.PositionInfo old, Player.PositionInfo now, int reason) {
+                if (!switching && heard>=0 && old.mediaItemIndex==now.mediaItemIndex) save(false);
+            }
         });
     }
 
@@ -56,7 +117,7 @@ public final class PlaybackService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_TOGGLE.equals(action) && player != null && count > 0) {
-            if (player.isPlaying()) player.pause(); else player.play();
+            if (player.isPlaying()) player.pause(); else { if (player.getPlayerError() != null) player.prepare(); player.play(); }
         }
         if (!foreground) {
             startForeground(NOTIFICATION_ID, notification());
@@ -65,22 +126,30 @@ public final class PlaybackService extends Service {
         return START_STICKY;
     }
 
-    public void playList(String id, String title, List<Track> tracks, int index, long startPosition) {
+    public void playList(Book selected, List<Track> tracks, int index, long startPosition) {
+        String id = selected == null ? Listening.LOCAL : selected.id;
+        String title = selected == null ? "本地音频" : selected.title;
         if (tracks.isEmpty()) return;
         ArrayList<MediaItem> items = new ArrayList<>(tracks.size());
         for (Track t : tracks) {
             items.add(new MediaItem.Builder()
-                    .setUri(t.url(id))
+                    .setUri(t.sourceUri)
                     .setMediaId(id + ":" + t.number)
                     .setMediaMetadata(new MediaMetadata.Builder().setTitle(t.title)
                             .setArtist(title).build())
                     .build());
         }
+        if (heard>=0) save(false);
+        switching=true;
+        heard=-1;
+        queue=new ArrayList<>(tracks);
+        book=selected;
         albumId = id;
         albumTitle = title;
         count = tracks.size();
         int safeIndex = Math.max(0, Math.min(index, items.size() - 1));
-        player.setMediaItems(items, safeIndex, Math.max(0, startPosition));
+        try { player.setMediaItems(items, safeIndex, Math.max(0, startPosition)); }
+        finally { switching=false; }
         player.setPlaybackParameters(new PlaybackParameters(speed));
         player.prepare();
         player.play();
@@ -92,7 +161,7 @@ public final class PlaybackService extends Service {
     public String albumTitle() { return albumTitle; }
     public int total() { return count; }
     public float speed() { return speed; }
-    public void toggle() { if (player.isPlaying()) player.pause(); else player.play(); }
+    public void toggle() { if (player.isPlaying()) player.pause(); else { if (player.getPlayerError() != null) player.prepare(); player.play(); } }
     public void previous() {
         if (count == 0) return;
         int index = Math.max(0, player.getCurrentMediaItemIndex() - 1);
@@ -145,7 +214,11 @@ public final class PlaybackService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (heard>=0) save(false);
+        switching=true;
+        clock.removeCallbacksAndMessages(null);
         if (player != null) { player.release(); player = null; }
         super.onDestroy();
     }
 }
+

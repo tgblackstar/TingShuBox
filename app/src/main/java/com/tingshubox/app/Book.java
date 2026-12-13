@@ -39,8 +39,25 @@ public final class Book {
         return out;
     }
 
+    public boolean available() { return id.matches("album:[1-9][0-9]*"); }
+
+    public Book withCount(int updated) {
+        return new Book(id, title, teller, author, cover, updated);
+    }
+
+    public String shortTitle() {
+        String name = title.split("[|｜丨]", 2)[0].trim();
+        return name.isEmpty() ? title : name;
+    }
+
+    public String byline() {
+        if (author.isEmpty() || author.equals(teller)) return teller.isEmpty() ? "有声书" : teller + " 演播";
+        return author + " 著" + (teller.isEmpty() ? "" : "   ·   " + teller + " 演播");
+    }
+
     public String subtitle() {
         String artist = teller.isEmpty() ? (author.isEmpty() ? "未知演播" : author) : teller;
         return artist + (count > 0 ? ("  ·  " + count + "集") : "");
     }
 }
+
