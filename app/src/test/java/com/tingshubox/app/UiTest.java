@@ -174,7 +174,8 @@ public class UiTest {
         click("播放最多");layout();assertCleanBrowse();assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
         click("最近更新");layout();assertCleanBrowse();assertEquals("书丙",((Book)list.getItemAtPosition(0)).title);
         click("最新发布");layout();assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
-        click("已完结");layout();assertCleanBrowse();assertEquals(1,list.getCount());assertEquals("书甲",((Book)list.getItemAtPosition(0)).title);
+        click("已完结");layout();assertCleanBrowse();assertEquals(2,list.getCount());assertEquals("书丙",((Book)list.getItemAtPosition(0)).title);
+        assertEquals("书甲",((Book)list.getItemAtPosition(1)).title);
         click("连载中");layout();assertEquals(1,list.getCount());assertEquals("书乙",((Book)list.getItemAtPosition(0)).title);
         click("武侠小说");layout();assertEquals("武侠小说",((Topics.Topic)f("topic")).label);
         assertEquals(2,f("statusMode"));assertEquals(3,f("sortMode"));
