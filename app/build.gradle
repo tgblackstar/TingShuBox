@@ -5,6 +5,7 @@ plugins {
 android {
     namespace 'com.tingshubox.app'
     compileSdk 35
+    buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'com.tingshubox.app'
         minSdk 26
@@ -27,5 +28,4 @@ dependencies {
     implementation 'androidx.media3:media3-datasource:1.5.1'
     implementation 'androidx.media3:media3-exoplayer:1.5.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
-    implementation 'org.jsoup:jsoup:1.18.3'
 }
