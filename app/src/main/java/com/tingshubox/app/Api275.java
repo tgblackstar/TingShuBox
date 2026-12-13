@@ -3,11 +3,7 @@ package com.tingshubox.app;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
-import org.jsoup.nodes.Element;
-import org.jsoup.select.Elements;
+import android.text.Html;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -25,15 +21,17 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Native adapter for public 275 search, album and chapter pages. */
+/** Native adapter for the public 275 search, album and chapter pages. */
 public final class Api275 {
     public interface Callback<T> { void onSuccess(T result); void onError(String message); }
     public interface Progress { void onMessage(String message); }
 
     private static final String HOST = "https://m.i275.com";
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+    private static final Pattern ANCHOR = Pattern.compile("(?is)<a\\b([^>]*href\\s*=\\s*[\\\"']([^\\\"']+)[\\\"'][^>]*)>(.*?)</a>");
     private static final Pattern BOOK_ID = Pattern.compile("/book/(\\d+)\\.html");
     private static final Pattern PLAY_ID = Pattern.compile("/play/(\\d+)/(\\d+)\\.html");
+    private static final Pattern IMAGE = Pattern.compile("(?is)<img\\b([^>]*)>");
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -68,12 +66,35 @@ public final class Api275 {
         } finally { conn.disconnect(); }
     }
 
-    private static String text(Element element) {
-        return element == null ? "" : element.text().replace('\u00a0', ' ').trim();
+    private static String htmlText(String html) {
+        if (html == null || html.isEmpty()) return "";
+        String value = html.replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</(p|div|li|h[1-6])\\s*>", "\n");
+        return Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString()
+                .replace('\u00a0', ' ').replaceAll("[\\t\\r\\f ]+", " ")
+                .replaceAll(" *\\n *", "\n").trim();
+    }
+
+    private static String attr(String attributes, String name) {
+        Matcher m = Pattern.compile("(?is)\\b" + Pattern.quote(name) + "\\s*=\\s*([\\\"'])(.*?)\\1").matcher(attributes == null ? "" : attributes);
+        return m.find() ? decode(m.group(2)) : "";
+    }
+
+    private static String decode(String value) {
+        if (value == null) return "";
+        return value.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("\\/", "/");
+    }
+
+    private static String absolute(String value, String base) {
+        try { return new URL(new URL(base), decode(value)).toString(); }
+        catch (Exception ignored) { return value == null ? "" : value; }
     }
 
     private static String firstGroup(String value, String regex) {
-        Matcher m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(value == null ? "" : value);
+        Matcher m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(value == null ? "" : value);
         return m.find() ? m.group(1).trim() : "";
     }
 
@@ -81,27 +102,6 @@ public final class Api275 {
         String n = firstGroup(value, "(\\d{1,6})\\s*集");
         try { return n.isEmpty() ? 0 : Integer.parseInt(n); }
         catch (Exception ignored) { return 0; }
-    }
-
-    private static String attr(Element image, String... names) {
-        if (image == null) return "";
-        for (String name : names) {
-            String value = image.attr(name);
-            if (!value.isEmpty()) return value;
-        }
-        return "";
-    }
-
-    private static Element cardFor(Element anchor) {
-        Element best = anchor;
-        Element current = anchor;
-        for (int i = 0; i < 5 && current.parent() != null; i++) {
-            current = current.parent();
-            String value = current.text();
-            if (value.length() > 1800) break;
-            if (value.contains("集") || value.contains("演播") || value.contains("作者")) best = current;
-        }
-        return best;
     }
 
     private static String cleanTitle(String title, String fallback) {
@@ -114,6 +114,25 @@ public final class Api275 {
         return value;
     }
 
+    private static String coverFrom(String html, String base) {
+        Matcher image = IMAGE.matcher(html == null ? "" : html);
+        if (!image.find()) return "";
+        String src = attr(image.group(1), "data-original");
+        if (src.isEmpty()) src = attr(image.group(1), "data-src");
+        if (src.isEmpty()) src = attr(image.group(1), "src");
+        if (src.isEmpty()) return "";
+        if (src.startsWith("//")) return "https:" + src;
+        return absolute(src, base);
+    }
+
+    private static String cardHtml(String wholePage, int linkStart, String anchorHtml) {
+        int start = wholePage.lastIndexOf("<div", linkStart);
+        if (start < 0 || linkStart - start > 4000) return anchorHtml;
+        int end = wholePage.indexOf("</div>", linkStart);
+        if (end < 0 || end - start > 6000) return anchorHtml;
+        return wholePage.substring(start, end + 6);
+    }
+
     private void postError(Callback<?> callback, Exception error) {
         String message = error.getMessage() == null ? "请求失败" : error.getMessage();
         main.post(() -> callback.onError(message));
@@ -122,33 +141,28 @@ public final class Api275 {
     public void search(String keyword, Callback<List<Book>> callback) {
         io.execute(() -> {
             try {
-                // The current 275 mobile site uses the public /search.php?q= page.
                 String html = getPage("/search.php?q=" + URLEncoder.encode(keyword, "UTF-8"), HOST + "/");
-                Document doc = Jsoup.parse(html, HOST);
                 List<Book> results = new ArrayList<>();
                 Set<String> seen = new HashSet<>();
-                for (Element anchor : doc.select("a[href]")) {
-                    String href = anchor.absUrl("href");
+                Matcher links = ANCHOR.matcher(html);
+                while (links.find()) {
+                    String href = absolute(links.group(2), HOST + "/");
                     Matcher idMatch = BOOK_ID.matcher(href);
                     if (!idMatch.find()) continue;
                     String id = idMatch.group(1);
                     if (!seen.add(id)) continue;
-                    Element card = cardFor(anchor);
-                    Element image = card.selectFirst("img");
-                    String title = text(card.selectFirst("h1,h2,h3,h4,.title,.book-title,.book-name"));
-                    if (title.isEmpty()) title = attr(image, "alt", "title");
-                    String cardText = card.text();
-                    if (title.isEmpty()) title = firstGroup(cardText, "^(.+?)(?:演播|作者|\\d+\\s*集)");
-                    title = cleanTitle(title, text(anchor));
+                    String card = cardHtml(html, links.start(), links.group(3));
+                    String text = htmlText(card);
+                    String title = firstGroup(card, "(?is)<(?:h1|h2|h3|h4)[^>]*>(.*?)</(?:h1|h2|h3|h4)>");
+                    if (title.isEmpty()) title = attr(firstGroup(card, "(?is)<img\\b([^>]*)>"), "alt");
+                    if (title.isEmpty()) title = firstGroup(text, "^(.+?)(?:演播|主播|作者|\\d+\\s*集)");
+                    title = cleanTitle(htmlText(title), htmlText(links.group(3)));
                     if (title.isEmpty()) { seen.remove(id); continue; }
-                    String teller = firstGroup(cardText, "演播\\s*[:：]?\\s*(.+?)(?:作者|\\d+\\s*集|连载中|已完结|$)");
-                    String author = firstGroup(cardText, "作者\\s*[:：]?\\s*(.+?)(?:演播|\\d+\\s*集|连载中|已完结|$)");
-                    String cover = image == null ? "" : attr(image, "data-original", "data-src", "src");
-                    if (!cover.isEmpty() && cover.startsWith("//")) cover = "https:" + cover;
-                    else if (!cover.isEmpty() && cover.startsWith("/")) cover = HOST + cover;
-                    results.add(new Book(id, title, teller, author, cover, episodeCount(cardText)));
+                    String teller = firstGroup(text, "演播\\s*[:：]?\\s*(.+?)(?:作者|\\d+\\s*集|连载中|已完结|$)");
+                    String author = firstGroup(text, "作者\\s*[:：]?\\s*(.+?)(?:演播|\\d+\\s*集|连载中|已完结|$)");
+                    results.add(new Book(id, title, teller, author, coverFrom(card, HOST + "/"), episodeCount(text)));
                 }
-                if (results.isEmpty()) throw new Exception("275 搜索页没有解析到书目，可能网站刚调整了页面结构");
+                if (results.isEmpty()) throw new Exception("275 搜索页没有解析到书目，网站搜索地址或页面结构可能已变化");
                 main.post(() -> callback.onSuccess(results));
             } catch (Exception e) { postError(callback, e); }
         });
@@ -159,8 +173,7 @@ public final class Api275 {
             try {
                 List<Track> all = new ArrayList<>();
                 Set<String> seen = new HashSet<>();
-                int emptyPages = 0;
-                int maxPages = book.count > 0 ? Math.min(80, Math.max(2, (book.count / 30) + 3)) : 40;
+                int maxPages = book.count > 0 ? Math.min(100, Math.max(2, (book.count / 30) + 3)) : 40;
                 for (int page = 1; page <= maxPages; page++) {
                     if (progress != null) {
                         final int current = page;
@@ -168,26 +181,23 @@ public final class Api275 {
                     }
                     String path = "/book/" + book.id + ".html" + (page == 1 ? "" : "?page=" + page);
                     String html = getPage(path, HOST + "/");
-                    Document doc = Jsoup.parse(html, HOST);
                     int before = all.size();
-                    for (Element anchor : doc.select("a[href]")) {
-                        String href = anchor.absUrl("href");
+                    Matcher links = ANCHOR.matcher(html);
+                    while (links.find()) {
+                        String href = absolute(links.group(2), HOST + "/");
                         Matcher match = PLAY_ID.matcher(href);
                         if (!match.find() || !book.id.equals(match.group(1)) || !seen.add(href)) continue;
-                        String title = text(anchor);
+                        String title = htmlText(links.group(3));
                         if (title.isEmpty()) title = "第" + (all.size() + 1) + "集";
                         int number = all.size() + 1;
                         String n = firstGroup(title, "第\\s*(\\d+)\\s*集");
                         try { if (!n.isEmpty()) number = Integer.parseInt(n); } catch (Exception ignored) { }
                         all.add(new Track(number, title, href));
                     }
-                    if (all.size() == before) {
-                        emptyPages++;
-                        if (emptyPages >= 1) break;
-                    } else emptyPages = 0;
+                    if (all.size() == before) break;
                     if (book.count > 0 && all.size() >= book.count) break;
                 }
-                if (all.isEmpty()) throw new Exception("275 专辑页没有解析到章节，可能网站页面结构已变化");
+                if (all.isEmpty()) throw new Exception("275 专辑页没有解析到章节，页面结构可能已变化");
                 main.post(() -> callback.onSuccess(all));
             } catch (Exception e) { postError(callback, e); }
         });
