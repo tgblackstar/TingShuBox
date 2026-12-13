@@ -1,9 +1,7 @@
-听书盒子 · 安卓原生客户端（275书源）
+听书盒子 Android v0.1.1
 
-项目已经生成。编译说明见 README.md。
-在 GitHub 新建一个独立空仓库，完整上传本文件夹，再到 Actions 手动运行 Build TingShuBox APK。
+修复重点：上一版搜索书名返回 HTTP 400「请输入正确的搜索码」，因为错误地调用了搜索码接口。
+新版会打开 275 的实际网页搜索，点击书籍“打开听”即可使用该网站的播放器。不必用微信搜索码。
 
-APK安装验证：必须由 GitHub Actions 或 Android Studio 编译完成后再安装。
-本环境没有 Android SDK，所以本 ZIP 是 Android 源码工程，不是 APK。
-
-v0.1.0 功能：搜索/按演播筛选、读取完整章节、原生连续播放、后台播放、倍速、书架、续听、本地音频导入。
+编译方法：进入仓库 Actions → Build TingShuBox APK → 下载 Artifacts 中的 debug APK。
+本地音频播放器仍使用原生 Android Media3；275 网页播放当前仍由站点自己的网页播放器完成，尚非独立音频源解码器。

@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
         hero.setPadding(dp(20), dp(14), dp(20), dp(12));
         hero.setBackground(rounded(GREEN, 0));
         TextView brand = label("♫  听书盒子", 23, WHITE, true);
-        TextView tagline = label("275书源 · 原生播放 · 收藏续听", 12, Color.rgb(224, 255, 248), false);
+        TextView tagline = label("275 网页打开听 · 本地原生播放", 12, Color.rgb(224, 255, 248), false);
         hero.addView(brand, size(-1, 34));
         hero.addView(tagline, size(-1, 22));
         root.addView(hero, size(-1, 84));
@@ -186,14 +186,14 @@ public final class MainActivity extends Activity {
         searchInput.setTextColor(INK);
         searchInput.setTextSize(16);
         searchInput.setSingleLine(true);
-        searchInput.setHint("搜索书名或演播者");
+        searchInput.setHint("书名或演播者，使用275网页搜索");
         searchInput.setHintTextColor(SUB);
         searchInput.setPadding(dp(14), 0, dp(12), 0);
         searchInput.setBackground(rounded(WHITE, 12));
         LinearLayout.LayoutParams input = size(0, 44);
         input.weight = 1;
         searchRow.addView(searchInput, input);
-        Button searchBtn = button("搜索", true);
+        Button searchBtn = button("打开听", true);
         LinearLayout.LayoutParams searchLp = size(74, 44);
         searchLp.leftMargin = dp(8);
         searchRow.addView(searchBtn, searchLp);
@@ -346,7 +346,8 @@ public final class MainActivity extends Activity {
         albumActions.setVisibility(View.GONE);
         localActions.setVisibility(View.GONE);
         headline.setText("搜索结果");
-        subtitle.setText("按书名及演播者选对版本，点入查看章节");
+        subtitle.setText("275网页搜索书名 → 选演播版本 → 点击「打开听」");
+        hint.setText("搜索码是给微信小程序用的；此处直接打开275网页收听。");
         adapter.notifyDataSetChanged();
     }
 
@@ -389,17 +390,10 @@ public final class MainActivity extends Activity {
         String keyword = searchInput.getText().toString().trim();
         if (keyword.isEmpty()) { message("请输入书名"); return; }
         hideKeyboard();
-        showSearch();
-        setBusy(true, "正在搜索「" + keyword + "」…");
-        api.search(keyword, new Api275.Callback<List<Book>>() {
-            @Override public void onSuccess(List<Book> books) {
-                searchResults.clear(); searchResults.addAll(books);
-                adapter.notifyDataSetChanged();
-                setBusy(false, books.isEmpty() ? "没有匹配结果，可换个关键词" : "找到 " + books.size() + " 个版本");
-                list.setSelection(0);
-            }
-            @Override public void onError(String text) { setBusy(false, "搜索失败：" + text); }
-        });
+        // Do not call /tingyou-app/search with a book title: this endpoint
+        // currently expects a search code and returns HTTP 400.
+        // Follow the actual 275 website flow: search, then click 「打开听」.
+        WebsiteActivity.open(this, keyword);
     }
 
     private void loadAlbum(Book book) {
@@ -426,8 +420,8 @@ public final class MainActivity extends Activity {
 
     private void onItemTap(int i) {
         switch (page) {
-            case SEARCH: if (i < searchResults.size()) loadAlbum(searchResults.get(i)); break;
-            case SHELF: if (i < shelf.size()) loadAlbum(shelf.get(i)); break;
+            case SEARCH: if (i < searchResults.size()) WebsiteActivity.open(this, searchResults.get(i).title); break;
+            case SHELF: if (i < shelf.size()) WebsiteActivity.open(this, shelf.get(i).title); break;
             case ALBUM: if (i < chapters.size()) startAlbumAt(i); break;
             case LOCAL: if (i < localTracks.size()) startLocalAt(i); break;
         }
