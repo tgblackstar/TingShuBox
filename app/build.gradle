@@ -17,7 +17,7 @@ android {
         release { minifyEnabled false }
         debug {
             debuggable true
-            if (project.hasProperty('sideBySide')) applicationIdSuffix '.preview'
+            if (project.hasProperty('sideBySide')) applicationIdSuffix '.githubpreview'
         }
     }
     compileOptions {
