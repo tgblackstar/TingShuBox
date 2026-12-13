@@ -11,8 +11,11 @@
 ## 播放范围与限制
 播放器只使用275公开播放页提供的播放信息，并尝试调用上游公开播放地址服务。如果上游要求登录、会员或购买，或没有向当前用户提供播放地址，会明确提示无法播放；不会伪造签名或绕过付费限制。用户可以导入自己拥有的 MP3/M4A 等本地音频。
 
-## 编译
-GitHub Actions → Build TingShuBox APK。构建成功后，从 Artifacts 下载 TingShuBox275-debug-APK。
+## 版本号与编译
+- App 顶部显示 `v` + `versionName`，版本号与 Gradle 配置同步。
+- 当前版本：`v0.2.0`（versionCode 3）。
+- GitHub Actions 自动从 `app/build.gradle` 读取版本号，并将 APK 命名为 `TingShuBox-v0.2.0-debug.apk`；Artifact 名称也带版本号。
+- GitHub Actions → Build TingShuBox APK。构建成功后，从 Artifacts 下载对应版本。
 
 ## 验证
 需在 GitHub Actions 编译并在 Android 真机测试搜索、章节分页、播放、后台播放和续听。275 页面结构可能变化，解析器需要随网站调整更新。
