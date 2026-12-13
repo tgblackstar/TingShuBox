@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
         hero.setPadding(dp(20), dp(14), dp(20), dp(12));
         hero.setBackground(rounded(GREEN, 0));
         TextView brand = label("♫  听书盒子", 23, WHITE, true);
-        TextView tagline = label("275 书源 · 原生播放器 · 收藏续听", 12, Color.rgb(224, 255, 248), false);
+        TextView tagline = label("v" + BuildConfig.VERSION_NAME + "  ·  275书源 · 原生播放器", 12, Color.rgb(224, 255, 248), false);
         hero.addView(brand, size(-1, 34));
         hero.addView(tagline, size(-1, 22));
         root.addView(hero, size(-1, 84));
