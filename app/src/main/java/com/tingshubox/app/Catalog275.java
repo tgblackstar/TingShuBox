@@ -126,7 +126,7 @@ final class Catalog275 {
             if (rank && !available) continue;
             String key = available ? "album:" + albumId : "book:" + row.optString("id");
             result.books.add(new Book(key, row.optString("title").replaceFirst("[ |｜]+$", ""),
-                    row.optString("teller"), row.optString("author"), row.optString("cover_url"), row.optInt("count")));
+                    row.optString("teller"), row.optString("author"), row.optString("cover_url"), row.optInt("count")).describe(row));
         }
         if (rank && result.books.isEmpty()) throw new IOException("暂时没有榜单数据");
         result.books.sort(Comparator.comparing(b -> !b.available()));

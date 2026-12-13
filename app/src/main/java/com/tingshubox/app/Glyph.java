@@ -5,7 +5,7 @@ import android.graphics.*;
 import android.view.View;
 
 final class Glyph extends View {
-    static final int HOME=0,SHELF=1,HISTORY=2,LOCAL=3,PLAY=4,PAUSE=5,PREV=6,NEXT=7,BACK=8,SEARCH=9,CLEAR=10,REFRESH=11,TOPICS=12;
+    static final int HOME=0,SHELF=1,HISTORY=2,LOCAL=3,PLAY=4,PAUSE=5,PREV=6,NEXT=7,BACK=8,SEARCH=9,CLEAR=10,REFRESH=11,TOPICS=12,ADD=13,DOWNLOAD=14,MORE=15,GEAR=16,SHARE=17,USER=18,EDIT=19,INFO=20,CHATS=21,TRASH=22,STAR=23,QUEUE=24;
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private int icon;
     Glyph(Context c,int icon,int color,String name) {
@@ -36,11 +36,20 @@ final class Glyph extends View {
         c.scale(s,s);
         pen.setStyle(Paint.Style.STROKE);
         switch(icon) {
-            case HOME: line(c,3,10,12,3,21,10,21,20,15,20,15,14,9,14,9,20,3,20,3,10); break;
-            case SHELF:
-                c.drawRoundRect(3,4,8,20,1,1,pen);
-                line(c,11,5,11,20);
-                line(c,14,6,18,5,21,19,17,20,14,6); break;
+            case HOME: pen.setStyle(Paint.Style.FILL);line(c,1,11,12,1,23,11,20,11,20,21,14,21,14,14,10,14,10,21,4,21,4,11);break;
+            case SHELF:for(int x:new int[]{3,14})for(int y:new int[]{3,14})c.drawRect(x,y,x+7,y+7,pen);break;
+            case ADD:line(c,5,12,19,12);line(c,12,5,12,19);break;
+            case DOWNLOAD:line(c,12,3,12,15);line(c,7,10,12,15,17,10);line(c,4,16,4,20,20,20,20,16);break;
+            case MORE:pen.setStyle(Paint.Style.FILL);for(int y=5;y<=19;y+=7)c.drawCircle(12,y,2,pen);break;
+            case GEAR:c.drawCircle(12,12,3,pen);c.drawCircle(12,12,8,pen);for(int i=0;i<8;i++){line(c,12,2,12,4);c.rotate(45,12,12);}break;
+            case SHARE:line(c,18,5,5,12,18,19);pen.setStyle(Paint.Style.FILL);c.drawCircle(5,12,3,pen);c.drawCircle(18,5,3,pen);c.drawCircle(18,19,3,pen);break;
+            case USER:pen.setStyle(Paint.Style.FILL);c.drawCircle(12,6,5,pen);c.drawRoundRect(2,13,22,22,5,5,pen);break;
+            case EDIT:pen.setStyle(Paint.Style.FILL);line(c,3,17,17,3,21,7,7,21,3,21);break;
+            case INFO:c.drawCircle(12,12,9,pen);line(c,12,11,12,17);c.drawPoint(12,7,pen);break;
+            case CHATS:line(c,2,17,2,3,17,3,17,13,6,13,2,17);line(c,21,7,21,21,17,17,8,17);break;
+            case TRASH:line(c,4,5,20,5);line(c,9,3,15,3);pen.setStyle(Paint.Style.FILL);c.drawRect(6,8,18,21,pen);break;
+            case STAR:for(int i=0;i<5;i++){line(c,12,2,15,8,21.51f,8.91f);c.rotate(72,12,12);}break;
+            case QUEUE:line(c,3,6,16,6);line(c,3,11,13,11);line(c,3,16,10,16);pen.setStyle(Paint.Style.FILL);line(c,15,12,22,17,15,22);break;
             case HISTORY: c.drawArc(3,3,21,21,-150,317,false,pen);
                 line(c,3,3.5f,3,8,7.5f,8); line(c,12,7,12,12,16,14); break;
             case LOCAL: line(c,2,7,2,5,9,5,11,8,22,8,22,19,2,19,2,7); break;

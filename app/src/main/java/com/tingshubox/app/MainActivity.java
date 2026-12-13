@@ -23,10 +23,17 @@ import java.util.Locale;
 import java.util.Map;
 
 public final class MainActivity extends Activity {
-    private static final int BG=0xfff5f8f8, WHITE=Color.WHITE, INK=0xff142e36, SUB=0xff5c7179,
-            GREEN=0xff00796e, MINT=0xffdcf3ed, WARM=0xffae5326, PALE=0xffebf1f2;
+    private static final int BG=0xfff8fbfd, WHITE=Color.WHITE, INK=0xff191e21, SUB=0xff485054,
+            GREEN=0xff0079ba, MINT=0xffd7e8f4, WARM=0xff237549, PALE=0xffebeff4;
+    private LinearLayout spotlight;
+    private int channel=2;
+    private final List<Book> feed=new ArrayList<>(), later=new ArrayList<>();
+    private View addButton;
+    private TextView facts;
+    private int cols(){return prefs.getInt("cols",3);}
+    private static final String[] channels={"最新","热门","推荐","连载","评书"};
     private static final int PICK_AUDIO=7203;
-    private enum Page { HOME, SHELF, HISTORY, LOCAL, SEARCH, ALBUM, TOPICS, BROWSE }
+    private enum Page { HOME, SHELF, HISTORY, LOCAL, SEARCH, ALBUM, TOPICS, BROWSE, DASH, LATER }
     private final List<Book> topicBooks=new ArrayList<>();
     private List<Book> selection;
     private Topics.Topic topic;
@@ -61,8 +68,8 @@ public final class MainActivity extends Activity {
     private ListView list;
     private SeekBar seekbar;
     private Glyph toggle;
-    private final Glyph[] icons=new Glyph[4];
-    private final TextView[] names=new TextView[4];
+    private final Glyph[] icons=new Glyph[5];
+    private final TextView[] names=new TextView[5];
     private final RowAdapter adapter=new RowAdapter();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable ticker=new Runnable(){
@@ -142,24 +149,24 @@ public final class MainActivity extends Activity {
             v.setPadding(i.left,i.top,i.right,i.bottom);return ins;
         });
         header=col();root.addView(header,size(-1,-2));
-        searchRow=row();searchRow.setBackground(rounded(WHITE,15));
+        searchRow=row();searchRow.setBackground(rounded(PALE,8));
         LinearLayout topicsButton=row();
         topicsButton.setGravity(Gravity.CENTER);
-        topicsButton.setBackground(rounded(GREEN,12));
+        topicsButton.setBackground(rounded(GREEN,8));
         topicsButton.setOnClickListener(v->enterTopics());
         topicsButton.addView(new Glyph(this,Glyph.TOPICS,WHITE,null),size(19,20));
         topicsButton.addView(label("分类",14,WHITE,true),gap(size(-2,38),4,0,0,0));
-        searchRow.addView(topicsButton,gap(size(72,38),4,0,10,0));
+        searchRow.addView(topicsButton,gap(size(64,34),0,0,10,0));
         searchInput=new EditText(this);
-        searchInput.setTextColor(INK);searchInput.setTextSize(15);searchInput.setSingleLine();
+        searchInput.setTextColor(INK);searchInput.setTextSize(17);searchInput.setSingleLine();
         searchInput.setBackground(null);searchInput.setPadding(0,0,0,0);
-        searchInput.setHint("书名、作者或演播者");searchInput.setHintTextColor(SUB);
+        searchInput.setHint("请输入关键字…");searchInput.setHintTextColor(0xff999fa6);
         searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchInput.setOnEditorActionListener((v,a,e)->{
             if(a!=EditorInfo.IME_ACTION_SEARCH)return false;
             doSearch();return true;
         });
-        searchRow.addView(searchInput,fill(46));
+        searchRow.addView(searchInput,fill(34));
         Glyph clear=icon(Glyph.CLEAR,"清空搜索",()->{
             searchInput.setText("");
             if(page==Page.SEARCH)show(Page.HOME);
@@ -172,9 +179,10 @@ public final class MainActivity extends Activity {
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void afterTextChanged(Editable s){}
         });
-        searchRow.addView(clear,size(36,44));
-        searchRow.addView(action("搜索",WHITE,GREEN,this::doSearch),gap(size(62,38),0,0,4,0));
-        root.addView(searchRow,gap(size(-1,46),16,0,16,6));
+        searchRow.addView(clear,size(32,34));
+        searchRow.addView(action("搜索",INK,MINT,this::doSearch),size(52,34));
+        root.addView(searchRow,gap(size(-1,34),12,0,12,2));
+        spotlight=col();root.addView(spotlight,size(-1,-2));
         status=row();status.setPadding(dp(18),0,dp(16),0);
         hint=label("",13,SUB,false);hint.setMaxLines(2);
         status.addView(hint,gap(fill(-2),6,4,0,4));root.addView(status,size(-1,-2));
@@ -201,21 +209,28 @@ public final class MainActivity extends Activity {
         directory.setVisibility(View.GONE);
         root.addView(directory,new LinearLayout.LayoutParams(-1,0,1));
         buildPlayer();
-        nav=row();nav.setBackgroundColor(WHITE);
-        String[] tabs={"首页","订阅","历史","本地"};
-        for(int i=0;i<4;i++){
+        addButton=icon(Glyph.ADD,"添加播客",()->show(Page.HOME));
+        addButton.setBackground(rounded(MINT,16));addButton.setElevation(dp(5));
+        FrameLayout.LayoutParams fab=new FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM|Gravity.END);
+        fab.setMargins(0,0,dp(16),dp(16));resultArea.addView(addButton,fab);
+        nav=row();nav.setBackgroundColor(PALE);
+        String[] tabs={"添加","订阅","主页","下载","更多"};
+        int[] symbols={Glyph.ADD,Glyph.SHELF,Glyph.HOME,Glyph.DOWNLOAD,Glyph.MORE};
+        Page[] targets={Page.HOME,Page.SHELF,Page.DASH,Page.LOCAL};
+        for(int i=0;i<5;i++){
             int index=i;
             LinearLayout cell=col();cell.setGravity(Gravity.CENTER);
-            icons[i]=icon(i,tabs[i],null);names[i]=label(tabs[i],12,SUB,true);
+            icons[i]=icon(symbols[i],tabs[i],null);names[i]=label(tabs[i],11,SUB,false);
             names[i].setGravity(Gravity.CENTER);
-            cell.addView(icons[i],size(46,28));cell.addView(names[i],size(-1,20));
-            cell.setOnClickListener(v->show(Page.values()[index]));nav.addView(cell,fill(60));
+            cell.addView(icons[i],size(62,31));cell.addView(names[i],size(-1,20));
+            cell.setOnClickListener(v->{if(index==4)moreMenu();else show(targets[index]);});nav.addView(cell,fill(62));
         }
-        root.addView(nav,size(-1,60));
+        root.addView(nav,size(-1,62));
+        for(int i=0;i<3;i++)if(!prefs.getBoolean("nav"+i,true))nav.getChildAt(i+1).setVisibility(View.GONE);
     }
     private void buildPlayer(){
-        playerCard=col();playerCard.setBackgroundColor(WHITE);
-        playerCard.setPadding(dp(12),dp(6),dp(8),0);
+        playerCard=col();playerCard.setBackground(rounded(0xffd3dce1,22));
+        playerCard.setPadding(0,0,dp(6),0);
         LinearLayout bar=row();playerCover=art(null,8,10);
         bar.addView(playerCover,size(44,46));
         LinearLayout titles=col();
@@ -227,11 +242,11 @@ public final class MainActivity extends Activity {
             if(b!=null){if(b.available())loadAlbum(b,false);else show(Page.LOCAL);}
         };
         titles.setOnClickListener(open);playerCover.setOnClickListener(open);
-        speed=action("1.0×",GREEN,WHITE,()->{if(playback!=null)playback.cycleSpeed();updatePlayer();});
+        speed=action("1.0×",INK,Color.TRANSPARENT,()->{if(playback!=null)playback.cycleSpeed();updatePlayer();});
         speed.setPadding(0,0,0,0);speed.setTextSize(12);bar.addView(speed,size(44,44));
         bar.addView(icon(Glyph.PREV,"上一集",()->{if(playback!=null)playback.previous();}),size(36,44));
         toggle=icon(Glyph.PLAY,"播放",()->{if(playback!=null)playback.toggle();updatePlayer();});
-        toggle.setBackground(rounded(GREEN,22));toggle.recolor(WHITE);
+        toggle.recolor(Color.BLACK);
         bar.addView(toggle,size(42,42));
         bar.addView(icon(Glyph.NEXT,"下一集",()->{if(playback!=null)playback.next();}),size(36,44));
         playerCard.addView(bar,size(-1,48));
@@ -248,8 +263,8 @@ public final class MainActivity extends Activity {
                     timeLabel.setText(asTime(playback.player().getDuration()*progress/1000));
             }
         });
-        playerCard.addView(seekbar,size(-1,24));playerCard.setVisibility(View.GONE);
-        root.addView(playerCard,size(-1,-2));
+        seekbar.setThumb(null);seekbar.setPadding(0,0,0,0);playerCard.addView(seekbar,size(-1,5));playerCard.setVisibility(View.GONE);
+        root.addView(playerCard,gap(size(-1,-2),14,2,14,0));
     }
     private void status(boolean loading,String text) {
         fetching=loading;
@@ -260,34 +275,47 @@ public final class MainActivity extends Activity {
     private void show(Page target) {
         hideKeyboard();api.cancel();metrics.cancel();loadingStats=false;status(false,"");
         page=target;
-        nav.setVisibility(target==Page.BROWSE?View.GONE:View.VISIBLE);
+        spotlight.removeAllViews();
+        addButton.setVisibility(page==Page.SHELF?View.VISIBLE:View.GONE);
+        int pad=dp(page==Page.SHELF?0:page==Page.ALBUM?0:8);
+        list.setPadding(pad,0,pad,page==Page.SHELF?dp(80):0);
+        list.setDivider(page==Page.ALBUM?new ColorDrawable(0xffd9dfe2):null);
+        list.setDividerHeight(page==Page.ALBUM?dp(1):0);
+        nav.setVisibility(target==Page.BROWSE||page==Page.ALBUM?View.GONE:View.VISIBLE);
         header.removeAllViews();
         resultArea.setVisibility(page==Page.TOPICS?View.GONE:View.VISIBLE);
         browseEmpty.setVisibility(View.GONE);
         directory.setVisibility(page==Page.TOPICS?View.VISIBLE:View.GONE);
         searchRow.setVisibility(page==Page.HOME||page==Page.SEARCH?View.VISIBLE:View.GONE);
-        int active=(page==Page.ALBUM?origin:page).ordinal();
-        if(active>=4)active=0;
-        for(int i=0;i<4;i++){
-            int color=active==i?GREEN:SUB;
-            names[i].setTextColor(color);icons[i].recolor(color);
-            icons[i].setBackground(rounded(active==i?MINT:WHITE,14));
+        int active=page==Page.SHELF?1:page==Page.DASH?2:page==Page.LOCAL?3:page==Page.HISTORY||page==Page.LATER?4:0;
+        for(int i=0;i<5;i++){
+            int color=active==i?INK:SUB;
+            names[i].setTextColor(color);names[i].setTypeface(active==i?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);icons[i].recolor(color);
+            icons[i].setBackground(rounded(active==i?0xffd3dce1:PALE,16));
         }
         LinearLayout top=row();
         boolean back=page==Page.ALBUM||page==Page.SEARCH||page==Page.TOPICS||page==Page.BROWSE;
         top.setPadding(dp(back?6:17),0,dp(12),0);
         if(back)top.addView(icon(Glyph.BACK,"返回",this::onBackPressed),size(42,44));
-        String[] headings={"听书盒子","我的订阅","收听历史","本地音频","搜索结果","专辑详情","全部分类",topic==null?"":topic.label};
-        top.addView(label(headings[page.ordinal()],page==Page.HOME?23:20,INK,true),fill(52));
+        String[] headings={"添加播客","订阅","播放历史","下载","搜索结果","专辑详情","全部分类",topic==null?"":topic.label,"主页","稍后再听"};
+        top.addView(label(headings[page.ordinal()],22,INK,false),fill(52));
         header.addView(top,size(-1,56));
         switch(page){
             case TOPICS:topicDirectory(top);break;
             case BROWSE:topicToolbar();break;
             case HOME:
                 searchInput.setText("");
-                top.addView(label("v"+BuildConfig.VERSION_NAME,12,SUB,false),size(-2,38));
-                top.addView(icon(Glyph.REFRESH,"刷新首页",()->refreshHome(true)),size(42,42));
-                readHome();refreshHome(false);break;
+                top.addView(icon(Glyph.CHATS,"使用说明",this::about),size(44,44));
+                top.addView(icon(Glyph.SHARE,"分享",()->share("听书盒子 https://github.com/tgblackstar/TingShuBox")),size(40,44));
+                popular=channel==1;readHome();populate();homeHeader();refreshHome(false);break;
+            case DASH:
+                readHistory();top.addView(icon(Glyph.HISTORY,"播放历史",()->show(Page.HISTORY)),size(44,44));
+                if(history.isEmpty())status(false,"播放过的作品会显示在这里");
+                else header.addView(action("继续听  "+history.get(0).shortTitle(),GREEN,MINT,()->continueBook(history.get(0))),gap(size(-1,48),10,0,10,8));
+                break;
+            case LATER:
+                later.clear();later.addAll(Listening.read(prefs,"later"));
+                if(later.isEmpty())status(false,"点专辑详情中的星标添加作品");break;
             case SEARCH:
                 searchInput.setText(lastQuery);
                 searchInput.setSelection(searchInput.length());
@@ -296,19 +324,23 @@ public final class MainActivity extends Activity {
                 if(!lastQuery.isEmpty() && searchResults.isEmpty())status(false,"未找到匹配作品，试试其他关键词");
                 break;
             case SHELF:
-                top.addView(action("检查更新",GREEN,MINT,this::checkUpdates),size(-2,38));
-                if(shelf.isEmpty())status(false,"还没订阅作品。在专辑详情点「＋ 订阅」就能加入这里。");
+                top.addView(icon(Glyph.SEARCH,"搜索订阅",this::findShelf),size(44,44));
+                top.addView(icon(Glyph.REFRESH,"检查更新",this::checkUpdates),size(44,44));
+                top.addView(icon(Glyph.SHARE,"分享订阅",()->share(namesOf(shelf))),size(44,44));
+                top.addView(icon(Glyph.MORE,"封面列数",this::columns),size(32,44));
+                if(shelf.isEmpty())status(false,"还没订阅作品。在专辑详情点「订阅」就能加入这里。");
                 break;
             case HISTORY:
                 readHistory();
                 clearHistory=action("清空",GREEN,MINT,()->confirmForget(null));
                 top.addView(clearHistory,size(-2,38));historyHint();break;
             case LOCAL:
+                scanDownloads();top.addView(icon(Glyph.DOWNLOAD,"系统下载",()->startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),size(42,42));
                 top.addView(action("＋ 导入音频",WHITE,GREEN,this::pickAudio),size(-2,38));
                 status(false,localTracks.isEmpty()?"可从手机导入 MP3、M4A 等音频文件。":"长按可从列表移除，不会删除手机文件");
                 break;
             case ALBUM:
-                top.addView(action("刷新目录",GREEN,MINT,()->loadAlbum(selectedBook,false)),size(-2,38));
+                header.removeAllViews();
                 albumHeader();break;
         }
         adapter.notifyDataSetChanged();list.setSelection(0);
@@ -579,17 +611,19 @@ public final class MainActivity extends Activity {
         status(true,"");
         api.rank(popular,new Api275.Callback<Catalog275.Results>(){
             public void onSuccess(Catalog275.Results r){
-                home.clear();home.addAll(r.books);
+                home.clear();home.addAll(r.books);populate();homeHeader();
                 prefs.edit().putString(key,Listening.encode(home)).putLong("sync_"+key,System.currentTimeMillis()).apply();
                 status(false,"");adapter.notifyDataSetChanged();
             }
-            public void onError(String msg){status(false,home.isEmpty()?msg:"当前显示已保存的书单，可点右上角刷新");}
+            public void onError(String msg){status(false,home.isEmpty()?msg:"当前显示已保存的书单");}
         });
     }
     private void checkUpdates(){
         if(fetching || shelf.isEmpty())return;
         status(true,"");
-        api.checkSubscriptions(new ArrayList<>(shelf),new Api275.Callback<Map<String,Integer>>(){
+        ArrayList<Book> checking=new ArrayList<>(shelf);checking.removeIf(b->!prefs.getBoolean("syncBook"+b.id,true));
+        if(checking.isEmpty()){status(false,"没有开启更新的订阅");return;}
+        api.checkSubscriptions(checking,new Api275.Callback<Map<String,Integer>>(){
             public void onSuccess(Map<String,Integer> updates){
                 int changed=0;
                 for(int i=0;i<shelf.size();i++){
@@ -629,9 +663,9 @@ public final class MainActivity extends Activity {
     }
     private void followLabel(){
         boolean subscribed=shelfIndex(selectedBook)>=0;
-        follow.setText(subscribed?"已订阅":"＋ 订阅");
-        follow.setBackground(rounded(subscribed?MINT:GREEN,12));
-        follow.setTextColor(subscribed?GREEN:WHITE);
+        follow.setText(subscribed?"已订阅":"订阅");
+        follow.setBackground(rounded(GREEN,16));
+        follow.setTextColor(WHITE);
     }
     private void subscribe(Book b){
         if(shelfIndex(b)>=0){
@@ -666,28 +700,83 @@ public final class MainActivity extends Activity {
         });
     }
     private void albumHeader(){
-        LinearLayout panel=row();panel.setBackground(rounded(WHITE,18));panel.setPadding(dp(12),dp(10),dp(12),dp(10));
-        panel.addView(art(selectedBook,10,17),size(82,106));
-        LinearLayout info=col();
-        TextView title=label(selectedBook.title,16,INK,true);title.setMaxLines(2);
-        info.addView(title,size(-1,-2));info.addView(label(selectedBook.byline(),12,SUB,false),size(-1,26));
-        LinearLayout actions=row();
+        Book b=selectedBook;
+        FrameLayout hero=new FrameLayout(this);hero.setBackground(rounded(INK,12));hero.setClipToOutline(true);
+        FrameLayout backdrop=art(b,0,18);
+        if(Build.VERSION.SDK_INT>=31)backdrop.setRenderEffect(RenderEffect.createBlurEffect(22,22,Shader.TileMode.CLAMP));
+        hero.addView(backdrop,-1,-1);
+        LinearLayout layer=col();layer.setBackgroundColor(0xa9000000);
+        LinearLayout bar=row();
+        bar.addView(new Glyph(this,Glyph.CLEAR,WHITE,"关闭"),size(46,44));
+        bar.getChildAt(0).setOnClickListener(v->onBackPressed());
+        bar.addView(new View(this),fill(1));
+        bar.addView(whiteIcon(Glyph.SHARE,"分享",()->share(b.title)),size(44,44));
+        bar.addView(whiteIcon(Glyph.REFRESH,"刷新目录",()->loadAlbum(b,false)),size(44,44));
+        layer.addView(bar,size(-1,44));
+        LinearLayout line=row();line.addView(art(b,6,16),gap(size(94,94),15,0,12,0));
+        LinearLayout right=col();TextView title=label(b.title,15,WHITE,true);title.setMaxLines(2);
+        right.addView(title,size(-1,44));
+        LinearLayout sub=row();
+        sub.addView(label("状态："+BookStats.BADGE[metrics.get(b).state(b)],13,WHITE,false),fill(32));
         follow=action("",WHITE,GREEN,()->subscribe(selectedBook));followLabel();
-        resume=action("读取中",GREEN,MINT,()->{
+        sub.addView(follow,size(80,29));right.addView(sub,size(-1,36));
+        LinearLayout controls=row();
+        controls.addView(whiteIcon(Glyph.INFO,"专辑信息",()->info(selectedBook)),fill(42));
+        controls.addView(whiteIcon(Glyph.TOPICS,"跳转选集",this::jump),fill(42));
+        controls.addView(whiteIcon(Glyph.GEAR,"播客设置",()->settings(true)),fill(42));
+        TextView sort=action(reverse?"↓":"↑",WHITE,0,()->{});sort.setTextSize(22);sort.setContentDescription("切换顺序");
+        sort.setOnClickListener(v->{reverse=!reverse;sort.setText(reverse?"↓":"↑");adapter.notifyDataSetChanged();list.setSelection(0);});
+        controls.addView(sort,fill(42));controls.addView(whiteIcon(Glyph.STAR,"稍后再听",()->star(selectedBook)),fill(42));
+        right.addView(controls,size(-1,42));line.addView(right,gap(fill(-2),0,0,12,0));layer.addView(line,size(-1,-2));
+        hero.addView(layer,-1,-2);header.addView(hero,size(-1,-2));
+        facts=label("",13,INK,false);facts.setMaxLines(4);facts.setLineSpacing(dp(4),1);facts.setOnClickListener(v->info(selectedBook));updateFacts();
+        if(getResources().getConfiguration().screenHeightDp>480)header.addView(facts,gap(size(-1,-2),16,12,16,0));
+        LinearLayout tools=row();
+        order=action("共 "+b.count+" 集  ▾",INK,BG,this::jump);
+        order.setGravity(Gravity.CENTER_VERTICAL);tools.addView(order,fill(42));
+        tools.addView(action("定位",GREEN,BG,this::locate),size(-2,42));
+        resume=action("开始听",GREEN,BG,()->{
             if(active(selectedBook)){continueBook(selectedBook);locate();return;}
             if(!chapters.isEmpty())startAlbumAt(Math.max(0,mark(selectedBook).resolve(chapters)));
         });
-        follow.setPadding(dp(2),0,dp(2),0);resume.setPadding(dp(2),0,dp(2),0);
-        actions.addView(follow,fill(37));actions.addView(resume,gap(fill(37),6,0,0,0));
-        info.addView(actions,gap(size(-1,37),0,3,0,0));panel.addView(info,gap(fill(-2),12,0,0,0));
-        header.addView(panel,gap(size(-1,-2),14,0,14,0));
-        LinearLayout tools=row();
-        order=action("目录  ·  "+selectedBook.count+" 集",INK,BG,this::jump);
-        order.setGravity(Gravity.CENTER_VERTICAL);tools.addView(order,fill(42));
-        tools.addView(action("定位",GREEN,BG,this::locate),size(-2,42));
-        TextView sort=action(reverse?"正序":"倒序",GREEN,BG,()->{});
-        sort.setOnClickListener(v->{reverse=!reverse;sort.setText(reverse?"正序":"倒序");adapter.notifyDataSetChanged();list.setSelection(0);});
-        tools.addView(sort,size(-2,42));header.addView(tools,gap(size(-1,42),8,0,6,0));
+        tools.addView(resume,size(-2,42));header.addView(tools,gap(size(-1,42),6,0,6,0));
+    }
+    private Glyph whiteIcon(int symbol,String desc,Runnable fn){
+        Glyph g=icon(symbol,desc,fn);g.recolor(WHITE);return g;
+    }
+    private String description(Book b){
+        String date=metrics.get(b).last;
+        return "分类："+genre(b)+(date.isEmpty()?"":"       更新："+date.substring(0,Math.min(10,date.length())).replace('-','/'))+
+            "\n作者："+(b.author.isEmpty()?"佚名":b.author)+"      播音："+(b.teller.isEmpty()?"未知":b.teller)+(b.intro.isEmpty()?"":"\n简介："+b.intro);
+    }
+    private void albumHeaderRefresh(){header.removeAllViews();albumHeader();}
+    private void updateFacts(){facts.setText(description(selectedBook));}
+    private void info(Book b){new AlertDialog.Builder(this).setTitle(b.title).setMessage(description(b)+"\n集数："+b.count).setPositiveButton("关闭",null).show();}
+    private void download(Track t){
+        String name=selectedBook.shortTitle()+" "+t.title;
+        String path=t.sourceUri.substring(t.sourceUri.lastIndexOf('/')+1)+".mp3";
+        if(!path.matches("[0-9]+[.]mp3"))return;
+        try{
+            DownloadManager dm=getSystemService(DownloadManager.class);
+            if(new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC),path).isFile()){message("文件已存在，请查看下载");return;}
+            DownloadManager.Request req=new DownloadManager.Request(Uri.parse(t.sourceUri)).setTitle(name)
+                .addRequestHeader("Referer",Catalog275.HOST+"/book.html")
+                .setAllowedOverMetered(prefs.getBoolean("mobile",true))
+                .setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MUSIC,path);
+            long id=dm.enqueue(req);prefs.edit().putString("dl_"+id,name).apply();message("已加入下载");
+        }catch(Exception e){message("无法启动下载");}
+    }
+    private void scanDownloads(){
+        DownloadManager dm=getSystemService(DownloadManager.class);
+        try(Cursor c=dm.query(new DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL))){
+            while(c!=null&&c.moveToNext()){
+                long id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));String key="dl_"+id;
+                if(!prefs.contains(key))continue;
+                Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)continue;
+                localTracks.add(new Track(localTracks.size()+1,prefs.getString(key,"音频"),uri.toString()));
+                saveLocalFiles();prefs.edit().remove(key).apply();
+            }
+        }catch(Exception ignored){}
     }
     private int realIndex(int i){return reverse?chapters.size()-1-i:i;}
     private void locate(){
@@ -715,7 +804,7 @@ public final class MainActivity extends Activity {
         api.loadTracks(b,new Api275.Callback<List<Track>>(){
             public void onSuccess(List<Track> result){
                 chapters.addAll(result);selectedBook=b.withCount(result.size());
-                metrics.opened(selectedBook,result);
+                metrics.opened(selectedBook,result);albumHeaderRefresh();
                 int i=shelfIndex(b);
                 if(i>=0){
                     shelf.set(i,selectedBook);persistShelf();
@@ -736,7 +825,9 @@ public final class MainActivity extends Activity {
             case BROWSE:return topicBooks;
             case TOPICS:return java.util.Collections.emptyList();
             case SHELF:return shelf;
-            case HISTORY:return history;
+            case DASH:case HISTORY:return history;
+            case LATER:return later;
+            case HOME:return feed;
             case SEARCH:return searchResults;
             default:return home;
         }
@@ -745,7 +836,7 @@ public final class MainActivity extends Activity {
         switch(page){
             case ALBUM:startAlbumAt(realIndex(i));return;
             case LOCAL:startLocalAt(i);return;
-            case HOME:if(i==0)return;i--;break;
+            case SHELF:return;
             case BROWSE:if(i==topicBooks.size()){if(topicNext>0&&!fetching)fetchTopic(topicNext);return;}break;
             case SEARCH:if(i==searchResults.size()){if(nextPage>0&&!fetching)fetchPage(nextPage);return;}break;
             default:break;
@@ -756,7 +847,7 @@ public final class MainActivity extends Activity {
     }
     private boolean longPress(int i){
         if(page==Page.HISTORY && i<history.size()){confirmForget(history.get(i));return true;}
-        if(page==Page.SHELF && i<shelf.size()){subscribe(shelf.get(i));return true;}
+        if(page==Page.LATER&&i<later.size()){star(later.get(i));show(Page.LATER);return true;}
         if(page!=Page.LOCAL || i>=localTracks.size())return false;
         Track t=localTracks.get(i);
         new AlertDialog.Builder(this).setTitle("从列表移除？").setMessage(t.title+"\n不会删除手机原文件。")
@@ -823,7 +914,7 @@ public final class MainActivity extends Activity {
     }
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(sp,key)->{
         if(key==null || page==Page.HOME || page==Page.SEARCH || page==Page.BROWSE || page==Page.TOPICS)return;
-        if(Listening.KEY.equals(key)&&page==Page.HISTORY){readHistory();historyHint();}
+        if(Listening.KEY.equals(key)&&(page==Page.HISTORY||page==Page.DASH)){readHistory();if(page==Page.HISTORY)historyHint();}
         if(Listening.KEY.equals(key)||key.startsWith("time_"))adapter.notifyDataSetChanged();
     };
     private void hideKeyboard(){
@@ -912,56 +1003,206 @@ public final class MainActivity extends Activity {
         status(false, "已导入 " + localTracks.size() + " 个本地音频文件");
     }
 
-    private View homeHeader(){
-        LinearLayout wrap=col();
-        if(!home.isEmpty()){
-            Book pick=home.get(Math.floorMod(feature+4,home.size()));
+    private void populate(){
+        feed.clear();feed.addAll(home);
+        if(channel==0||channel==3){
+            mergeBooks(feed,Listening.read(prefs,"popular"));
+            if(channel==0)feed.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
+            else feed.removeIf(b->metrics.get(b).state(b)!=BookStats.ONGOING);
+        }
+        if(channel==4){
+            try(InputStream in=getAssets().open("selection.json");java.util.Scanner s=new java.util.Scanner(in,"UTF-8")){
+                mergeBooks(feed,Catalog275.parseBooks(new JSONObject(s.useDelimiter("\\A").next()),true).books);
+            }catch(Exception ignored){}
+            feed.removeIf(b->!Topics.STORIES.accepts(b));
+        }
+    }
+    private String genre(Book b){
+        if(!b.genre.isEmpty())return b.genre;
+        if(Topics.STORIES.accepts(b))return "评书";
+        for(Topics.Topic t:Topics.ALL)for(String w:t.terms)if(b.title.contains(w))return t.label;
+        return "未分类";
+    }
+    private void homeHeader(){
+        spotlight.removeAllViews();
+        if(!feed.isEmpty()&&prefs.getBoolean("banner",true)&&getResources().getConfiguration().screenHeightDp>480){
             FrameLayout panel=new FrameLayout(this);
-            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xff123c43,0xff12625d,0xff318379});
-            bg.setCornerRadius(dp(19));panel.setBackground(bg);panel.setClipToOutline(true);
+            panel.setBackground(rounded(0xfff3dfbd,8));panel.setClipToOutline(true);
             panel.addView(new View(this){
                 protected void onDraw(Canvas c){
+                    float w=getWidth(),h=getHeight();
                     Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-                    p.setStyle(Paint.Style.STROKE);p.setColor(0x277fe6ca);p.setStrokeWidth(dp(0.8f));
-                    for(int i=0;i<12;i++){
-                        Path line=new Path();float w=getWidth(),h=getHeight();
-                        line.moveTo(0,h*(0.88f+i*.034f));
-                        line.cubicTo(.5f*w,1.4f*h,.7f*w,h*(.26f+i*.055f),1.04f*w,h*(.65f+i*.048f));
-                        c.drawPath(line,p);
+                    p.setShader(new LinearGradient(0,0,w,h,new int[]{0xffefd4ad,0xfffff2d7,0xffac7145},null,Shader.TileMode.CLAMP));
+                    c.drawRect(0,0,w,h,p);p.setShader(null);
+                    c.translate(w-h*.78f,h*.59f);c.rotate(17);c.scale(h/100,h/100);
+                    p.setColor(0x462c160a);c.drawOval(-48,29,54,38,p);
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(10);p.setColor(0xff744327);
+                    c.drawArc(-36,-44,36,31,164,212,false,p);
+                    p.setStrokeWidth(5);p.setColor(0xfff7d9a6);c.drawArc(-36,-47,36,28,168,204,false,p);
+                    p.setStyle(Paint.Style.FILL);
+                    for(int x:new int[]{-32,32}){
+                        p.setColor(0xff61361e);c.drawRoundRect(x-13,-10,x+13,29,10,10,p);
+                        p.setColor(0xffe6ba85);c.drawRoundRect(x-10,-12,x+10,24,9,9,p);
+                        p.setColor(0xffbf8958);c.drawOval(x-7,-6,x+7,17,p);
                     }
                 }
             },-1,-1);
-            LinearLayout card=row();card.setPadding(dp(17),dp(13),dp(16),dp(13));
-            LinearLayout left=col();
-            TextView badge=label(popular?"热 播 精 选":"今 日 推 荐",12,0xffadf2d9,true);
-            left.addView(badge,size(-1,20));
-            left.addView(label(pick.shortTitle(),21,WHITE,true),size(-1,34));
-            left.addView(label(pick.subtitle(),12,0xffd6eee9,false),size(-1,21));
-            TextView details=label("查看专辑   ›",13,WHITE,true);left.addView(details,gap(size(-1,25),0,6,0,0));
-            card.addView(left,fill(-2));
-            FrameLayout cover=art(pick,9,17);cover.setElevation(dp(6));
-            card.addView(cover,gap(size(90,108),9,0,0,0));
-            panel.addView(card,-1,-2);
-            panel.setOnClickListener(v->loadAlbum(pick,false));
-            wrap.addView(panel,gap(size(-1,-2),2,6,2,3));
+            LinearLayout text=col();text.setPadding(dp(16),0,dp(114),0);
+            TextView pick=label("",17,0xff512d1c,true);
+            text.addView(label("每一刻聆听  都是成长",13,0xff72482a,false),size(-1,23));
+            text.addView(pick,size(-1,30));
+            panel.addView(text,-1,-1);spotlight.addView(panel,gap(size(-1,92),12,0,12,0));
+            Runnable rotate=new Runnable(){public void run(){
+                if(isDestroyed()||page!=Page.HOME||panel.getParent()!=spotlight||feed.isEmpty())return;
+                Book b=feed.get(Math.floorMod(feature++,feed.size()));
+                pick.setText(b.shortTitle());panel.setOnClickListener(v->loadAlbum(b,false));handler.postDelayed(this,6000);
+            }};rotate.run();
+            panel.setOnLongClickListener(v->{refreshHome(true);return true;});
         }
         LinearLayout tabs=row();
-        for(int i=0;i<2;i++){
-            boolean play=i==1; boolean on=popular==play;
-            TextView tab=action(play?"热门":"推荐",on?GREEN:SUB,BG,()->{
-                if(play==popular)return;
-                popular=play;feature=0;show(Page.HOME);
-            });
-            tab.setTextSize(on?18:15);tab.setPadding(dp(4),0,dp(10),0);
-            tabs.addView(tab,size(-2,46));
+        for(int i=0;i<channels.length;i++){
+            int k=i;tabs.addView(underlineTab(channels[i],channel==i,14,()->{channel=k;show(Page.HOME);}),fill(42));
         }
-        tabs.addView(new View(this),fill(1));
-        if(home.size()>1)tabs.addView(action("换一本  ↻",SUB,BG,()->{
-            feature=(feature+1)%home.size();adapter.notifyDataSetChanged();
-        }),size(-2,44));
-        wrap.addView(tabs,size(-1,46));
-        return wrap;
+        spotlight.addView(tabs,gap(size(-1,42),10,0,10,0));
+    }
+    private View shelfRow(int pos){
+        LinearLayout r=row();int n=cols();
+        for(int i=0;i<n;i++){
+            int index=pos*n+i;
+            FrameLayout square=new FrameLayout(this){
+                protected void onMeasure(int w,int h){super.onMeasure(w,w);}
+            };
+            r.addView(square,gap(fill(-2),5,5,5,5));
+            if(index>=shelf.size())continue;
+            Book b=shelf.get(index);
+            square.addView(art(b,12,16),-1,-1);
+            square.setContentDescription(b.title);
+            if(b.count>0){
+                TextView count=label(String.format(Locale.US,"%,d",b.count),14,WHITE,false);
+                count.setBackground(rounded(0x99000000,14));count.setPadding(dp(7),0,dp(7),0);
+                FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,dp(22),Gravity.TOP|Gravity.END);
+                lp.setMargins(0,dp(8),dp(8),0);square.addView(count,lp);
+            }
+            square.setOnClickListener(v->loadAlbum(b,false));
+            square.setOnLongClickListener(v->{subscribe(b);return true;});
+        }
+        return r;
+    }
+    private void share(String text){
+        if(text.isEmpty()){message("暂无内容");return;}
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"分享"));
+    }
+    private String namesOf(List<Book> books){
+        StringBuilder s=new StringBuilder();for(Book b:books)s.append(b.title).append("\n");return s.toString();
+    }
+    private void findShelf(){
+        EditText input=new EditText(this);input.setHint("书名、播音或作者");
+        new AlertDialog.Builder(this).setTitle("搜索订阅").setView(input).setPositiveButton("搜索",(d,i)->{
+            ArrayList<Book> hits=new ArrayList<>(shelf);
+            hits.removeIf(b->!(b.title+b.teller+b.author+prefs.getString("tag"+b.id,"")).contains(input.getText().toString().trim()));
+            if(hits.isEmpty()){message("未找到订阅");return;}
+            new AlertDialog.Builder(this).setItems(namesOf(hits).split("\n"),(a,k)->loadAlbum(hits.get(k),false)).show();
+        }).show();
+    }
+    private void columns(){
+        new AlertDialog.Builder(this).setTitle("订阅封面列数").setSingleChoiceItems(new String[]{"两列","三列","四列"},cols()-2,(d,i)->{
+            prefs.edit().putInt("cols",i+2).apply();adapter.notifyDataSetChanged();d.dismiss();
+        }).show();
+    }
+    private void star(Book b){
+        List<Book> q=new ArrayList<>(Listening.read(prefs,"later"));
+        boolean remove=q.removeIf(x->x.id.equals(b.id));if(!remove)q.add(0,b);
+        prefs.edit().putString("later",Listening.encode(q)).apply();message(remove?"已移出稍后再听":"已加入稍后再听");
+    }
+    private void about(){new AlertDialog.Builder(this).setTitle("听书盒子 v"+BuildConfig.VERSION_NAME).setMessage("长按横幅刷新推荐，长按订阅封面取消订阅。专辑页点星标加入稍后再听。").setPositiveButton("知道了",null).show();}
+    private void moreMenu(){
+        LinearLayout menu=col();menu.setBackground(rounded(PALE,6));menu.setPadding(0,dp(6),0,dp(6));
+        PopupWindow pop=new PopupWindow(menu,Math.min(dp(248),root.getWidth()),-2,true);
+        pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));pop.setElevation(dp(7));pop.setOutsideTouchable(true);
+        String[] labels={"我的","稍后再听","播放历史","定制导航","设置"};
+        int[] symbols={Glyph.USER,Glyph.QUEUE,Glyph.HISTORY,Glyph.EDIT,Glyph.GEAR};
+        Runnable[] clicks={()->show(Page.DASH),()->show(Page.LATER),()->show(Page.HISTORY),this::customNav,()->settings(false)};
+        for(int n=0;n<labels.length;n++){
+            int k=n;LinearLayout r=row();r.addView(icon(symbols[n],labels[n],null),size(70,46));
+            r.addView(label(labels[n],16,INK,false),fill(48));r.setOnClickListener(v->{pop.dismiss();clicks[k].run();});menu.addView(r,size(-1,48));
+        }
+        int[] xy=new int[2];nav.getLocationInWindow(xy);menu.measure(0,0);
+        pop.showAtLocation(root,Gravity.TOP|Gravity.END,0,Math.max(0,xy[1]-menu.getMeasuredHeight()));
+    }
+    private void customNav(){
+        boolean[] enabled={true,true,true};
+        for(int i=0;i<3;i++)enabled[i]=prefs.getBoolean("nav"+i,true);
+        new AlertDialog.Builder(this).setTitle("定制导航").setMultiChoiceItems(new String[]{"订阅","主页","下载"},enabled,(d,i,on)->{
+            prefs.edit().putBoolean("nav"+i,on).apply();nav.getChildAt(i+1).setVisibility(on?View.VISIBLE:View.GONE);
+        }).setPositiveButton("完成",null).show();
+    }
+    private void setting(LinearLayout box,int symbol,String name,String detail,Runnable click,String key,boolean initial){
+        LinearLayout r=row();r.addView(icon(symbol,name,null),size(56,46));
+        LinearLayout pair=col();pair.addView(label(name,16,INK,false),size(-1,25));
+        if(!detail.isEmpty()){TextView desc=label(detail,13,SUB,false);desc.setMaxLines(2);pair.addView(desc,size(-1,-2));}
+        r.addView(pair,gap(fill(-2),14,0,12,0));
+        if(key!=null){
+            Switch sw=new Switch(this);sw.setChecked(prefs.getBoolean(key,initial));
+            sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();if(click!=null)click.run();});
+            r.addView(sw,gap(size(-2,48),0,0,14,0));r.setOnClickListener(v->sw.toggle());
+        }else r.setOnClickListener(v->click.run());
+        r.setTag(name+detail);box.addView(r,size(-1,76));
+    }
+    private void settings(boolean album){
+        Dialog d=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout screen=col();screen.setBackgroundColor(BG);
+        LinearLayout top=row();top.addView(icon(Glyph.BACK,"返回",d::dismiss),size(56,54));
+        LinearLayout title=col();title.addView(label(album?"播客设置":"设置",22,INK,false),size(-1,32));
+        if(album)title.addView(label(selectedBook.title,15,INK,false),size(-1,22));
+        top.addView(title,fill(62));screen.addView(top,size(-1,62));
+        LinearLayout box=col();ScrollView sc=new ScrollView(this);sc.addView(box);
+        if(!album){
+            EditText input=new EditText(this);input.setHint("搜索…");input.setSingleLine();input.setTextSize(16);
+            input.setPadding(dp(20),0,dp(12),0);input.setBackground(rounded(WHITE,28));input.setElevation(dp(2));
+            input.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+                public void afterTextChanged(Editable s){}
+                public void onTextChanged(CharSequence s,int a,int b,int c){
+                    for(int i=0;i<box.getChildCount();i++){View r=box.getChildAt(i);r.setVisibility(r.getTag().toString().contains(s)?View.VISIBLE:View.GONE);}
+                }
+            });
+            screen.addView(input,gap(size(-1,48),8,8,8,8));
+            setting(box,Glyph.HOME,"用户界面","推荐横幅、订阅封面、导航",()->new AlertDialog.Builder(this).setItems(new String[]{prefs.getBoolean("banner",true)?"隐藏横幅":"显示横幅","订阅封面列数","定制导航"},(a,i)->{
+                if(i==1)columns();else if(i==2)customNav();else{prefs.edit().putBoolean("banner",!prefs.getBoolean("banner",true)).apply();if(page==Page.HOME)homeHeader();}
+            }).show(),null,false);
+            setting(box,Glyph.PLAY,"播放","默认播放速度",()->chooseSpeed(""),null,false);
+            setting(box,Glyph.DOWNLOAD,"下载","允许使用移动数据下载",null,"mobile",true);
+            setting(box,Glyph.SHARE,"导出订阅","分享订阅书单",()->share(namesOf(shelf)),null,false);
+            setting(box,Glyph.INFO,"通知","播放通知权限",()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())),null,false);
+            setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
+            setting(box,Glyph.INFO,"关于","听书盒子  "+BuildConfig.VERSION_NAME,this::about,null,false);
+        }else{
+            String id=selectedBook.id;
+            setting(box,Glyph.REFRESH,"保持更新","刷新所有播客时包括此播客",null,"syncBook"+id,true);
+            setting(box,Glyph.EDIT,"标签","为这本书添加个人标签",()->{
+                EditText tag=new EditText(this);tag.setText(prefs.getString("tag"+id,""));
+                new AlertDialog.Builder(this).setTitle("标签").setView(tag).setPositiveButton("保存",(a,i)->prefs.edit().putString("tag"+id,tag.getText().toString().trim()).apply()).show();
+            },null,false);
+            setting(box,Glyph.PLAY,"播放速度","开始播放此播客中剧集时使用的速度",()->chooseSpeed(id),null,false);
+            setting(box,Glyph.NEXT,"自动跳过","设置每集片头秒数",()->{
+                String[] seconds={"0","10","15","30","60","90"};
+                new AlertDialog.Builder(this).setTitle("片头秒数").setItems(seconds,(a,i)->prefs.edit().putInt("skip"+id,Integer.parseInt(seconds[i])).apply()).show();
+            },null,false);
+            setting(box,Glyph.QUEUE,"每集播放完后","开启后自动播放下一集",()->{if(active(selectedBook))playback.configure();},"next"+id,true);
+            setting(box,Glyph.INFO,"音量调节","设置此播客的相对音量",()->new AlertDialog.Builder(this).setItems(new String[]{"25%","50%","75%","100%"},(a,i)->{prefs.edit().putFloat("vol"+id,(i+1)*.25f).apply();if(active(selectedBook))playback.configure();}).show(),null,false);
+            setting(box,Glyph.STAR,"稍后再听","加入或移出播放清单",()->star(selectedBook),null,false);
+        }
+        screen.addView(sc,new LinearLayout.LayoutParams(-1,0,1));d.setContentView(screen);
+        if(Build.VERSION.SDK_INT>=35)screen.setOnApplyWindowInsetsListener((v,ins)->{
+            android.graphics.Insets i=ins.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return ins;
+        });
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);d.show();
+    }
+    private void chooseSpeed(String id){
+        new AlertDialog.Builder(this).setTitle("播放速度").setItems(new String[]{"1.0×","1.25×","1.5×","1.75×","2.0×","恢复默认"},(d,i)->{
+            if(i==5)prefs.edit().remove("speed"+id).apply();else prefs.edit().putFloat("speed"+id,1f+i*.25f).apply();
+            if(playback!=null&&(id.isEmpty()||active(selectedBook)))playback.configure();
+        }).show();
     }
     private final class BrowseCell extends LinearLayout{
         final FrameLayout picture=art(null,6,11);
@@ -1001,23 +1242,31 @@ public final class MainActivity extends Activity {
     private final class Cell extends LinearLayout{
         final LinearLayout card=row(), text=col();
         final FrameLayout cover;
-        final TextView main,byline,meta,side;
+        final TextView main,byline,meta,side,teaser;
+        final Glyph down;
         final ProgressBar progress;
         Cell(boolean track){
             super(MainActivity.this);
             setOrientation(VERTICAL);
-            setPadding(0,0,0,dp(track?4:8));
-            card.setPadding(dp(11),dp(10),dp(11),dp(10));addView(card,size(-1,-2));
-            cover=art(null,track?7:9,track?10:13);card.addView(cover,track?size(44,48):size(68,84));
-            main=label("",track?15:16,INK,true);main.setMaxLines(2);
-            byline=label("",13,SUB,false);meta=label("",12,GREEN,false);
+            setPadding(0,0,0,dp(track?0:6));
+            int m=dp(track?8:6);card.setPadding(dp(track?16:6),m,dp(track?16:6),m);addView(card,size(-1,-2));
+            cover=art(null,track?7:9,track?10:13);card.addView(cover,track?size(55,55):size(54,72));
+            main=label("",track?16:15,INK,!track);main.setMaxLines(track?2:1);
+            if(track){
+                Glyph play=new Glyph(MainActivity.this,Glyph.PLAY,INK,"播放");play.setBackground(rounded(0xabffffff,16));
+                cover.addView(play,new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER));
+            }
+            byline=label("",12,SUB,false);meta=label("",track?13:11,GREEN,false);
             text.addView(main,size(-1,-2));text.addView(byline,gap(size(-1,21),0,3,0,0));
-            text.addView(meta,gap(size(-1,19),0,2,0,0));
+            text.addView(meta,size(-1,19));
+            teaser=label("",11,SUB,false);teaser.setVisibility(GONE);text.addView(teaser,size(-1,17));
             progress=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);text.addView(progress,gap(size(-1,5),0,3,0,0));
-            card.addView(text,gap(fill(-2),12,0,0,0));
+            card.addView(text,gap(fill(-2),8,0,0,0));
             side=action("续听",GREEN,MINT,()->{});side.setFocusable(false);
             side.setPadding(0,0,0,0);card.addView(side,gap(size(52,38),6,0,0,0));
+            down=icon(Glyph.DOWNLOAD,"下载本集",null);GradientDrawable rim=rounded(0,20);rim.setStroke(dp(1),INK);down.setBackground(rim);down.setVisibility(GONE);
+            card.addView(down,gap(size(36,36),6,0,0,0));
         }
         void progress(long pos,long duration){
             boolean show=pos>0 && duration>0;
@@ -1025,8 +1274,8 @@ public final class MainActivity extends Activity {
             if(show)progress.setProgress((int)Math.min(1000,1000*pos/duration));
         }
         void book(Book b,int index){
-            card.setBackground(rounded(WHITE,15));covers.bind(cover,b);
-            boolean local=b.id.startsWith("local:"), subscribed=page==Page.SHELF, recent=page==Page.HISTORY;
+            card.setBackground(rounded(PALE,14));covers.bind(cover,b);
+            boolean local=b.id.startsWith("local:"), subscribed=page==Page.SHELF, recent=page==Page.HISTORY||page==Page.DASH;
             Listening.Entry e=mark(b);
             boolean saved=e.time>0||e.position>0||e.index>0;
             main.setText(b.title);
@@ -1045,7 +1294,18 @@ public final class MainActivity extends Activity {
             if(recent) {
                 String date=android.text.format.DateUtils.isToday(e.time)?"今天":android.text.format.DateFormat.format("MM月dd日",e.time).toString();
                 meta.setText(date+" "+android.text.format.DateFormat.format("HH:mm",e.time)+"    ·    "+asTime(e.position)+(e.duration>0?" / "+asTime(e.duration):""));
-            }else meta.setText(amount+"    ·    "+extra);
+            }else{
+                int state=metrics.get(b).state(b);
+                String prefix=genre(b)+"    ",badge=BookStats.BADGE[state];
+                SpannableString tags=new SpannableString(prefix+badge+"    "+amount);
+                tags.setSpan(new android.text.style.ForegroundColorSpan(state==1?WARM:GREEN),prefix.length(),prefix.length()+badge.length(),0);
+                meta.setTextColor(SUB);meta.setText(tags);
+                String tail=b.title.substring(Math.min(b.title.length(),b.shortTitle().length())).replaceFirst("^[丨｜| ]+","");
+                String summary=b.intro.isEmpty()?tail:b.intro;
+                if(summary.isEmpty())summary=metrics.get(b).end;
+                teaser.setText(summary);teaser.setVisibility(summary.isEmpty()?GONE:VISIBLE);
+            }
+            if(recent)teaser.setVisibility(GONE);
             progress(recent||subscribed?e.position:0,e.duration);
         }
         void track(Track t,int index){
@@ -1057,7 +1317,8 @@ public final class MainActivity extends Activity {
             boolean current=active(b)&&(local||index==playback.player().getCurrentMediaItemIndex());
             long pos=current?playback.player().getCurrentPosition():saved?e.position:0;
             long length=current&&playback.player().getDuration()>0?playback.player().getDuration():saved&&e.duration>0?e.duration:t.seconds*1000L;
-            card.setBackground(rounded(current?MINT:WHITE,12));main.setText(t.title);main.setTextColor(current?GREEN:INK);
+            down.setVisibility(local?GONE:VISIBLE);down.setOnClickListener(v->download(t));down.setFocusable(false);
+            card.setBackground(rounded(current?MINT:BG,0));main.setText(t.title);main.setTextColor(current?GREEN:INK);
             side.setVisibility(GONE);byline.setVisibility(GONE);
             String info=current?(playback.player().isPlaying()?"正在播放":"当前章节"):saved?"上次听到":local?"本地音频":"第 "+t.number+" 条";
             if(pos>0)info+="   ·   "+asTime(pos);
@@ -1070,11 +1331,12 @@ public final class MainActivity extends Activity {
             if(page==Page.BROWSE)return topicBooks.size()+(topicNext>0?1:0);
             if(page==Page.ALBUM)return chapters.size();
             if(page==Page.LOCAL)return localTracks.size();
-            return books().size()+(page==Page.HOME||page==Page.SEARCH&&nextPage>0?1:0);
+            if(page==Page.SHELF)return (shelf.size()+cols()-1)/cols();
+            return books().size()+(page==Page.SEARCH&&nextPage>0?1:0);
         }
         public int getViewTypeCount(){return 5;}
         public int getItemViewType(int pos){
-            if(page==Page.HOME && pos==0)return 2;
+            if(page==Page.SHELF)return 2;
             if(page==Page.BROWSE)return pos==topicBooks.size()?3:4;
             if(page==Page.SEARCH && pos==searchResults.size())return 3;
             return page==Page.LOCAL||page==Page.ALBUM?1:0;
@@ -1082,13 +1344,13 @@ public final class MainActivity extends Activity {
         public Object getItem(int pos){
             if(page==Page.ALBUM)return chapters.get(realIndex(pos));
             if(page==Page.LOCAL)return localTracks.get(pos);
-            int index=pos-(page==Page.HOME?1:0);
+            int index=page==Page.SHELF?pos*cols():pos;
             return index<0||index>=books().size()?null:books().get(index);
         }
         public long getItemId(int pos){return pos;}
         public View getView(int pos,View convert,ViewGroup parent){
             int type=getItemViewType(pos);
-            if(type==2)return homeHeader();
+            if(type==2)return shelfRow(pos);
             if(type==4){
                 BrowseCell cell=convert instanceof BrowseCell?(BrowseCell)convert:new BrowseCell();
                 cell.bind(topicBooks.get(pos));return cell;
@@ -1099,7 +1361,7 @@ public final class MainActivity extends Activity {
             }
             Cell cell=convert instanceof Cell?(Cell)convert:new Cell(type==1);
             if(type==1)cell.track((Track)getItem(pos),page==Page.LOCAL?pos:realIndex(pos));
-            else cell.book((Book)getItem(pos),page==Page.HOME?pos-1:pos);
+            else cell.book((Book)getItem(pos),pos);
             return cell;
         }
     }

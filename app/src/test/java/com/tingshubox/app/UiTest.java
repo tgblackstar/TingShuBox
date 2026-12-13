@@ -64,19 +64,19 @@ public class UiTest {
         assertEquals("",((EditText)f("searchInput")).getText().toString());
         assertFalse(prefs.contains("last_query"));
         assertTrue(list.getCount()>=11);
-        click("热门");layout();assertEquals(11,list.getCount());
-        click("推荐");layout();assertEquals(21,list.getCount());
+        click("热门");layout();assertEquals(10,list.getCount());
+        click("推荐");layout();assertEquals(20,list.getCount());
         click("订阅");layout();assertEquals(1,list.getCount());
         assertNotNull(find(list,"旅行故事"));
-        click("历史");layout();assertEquals(1,list.getCount());assertNotNull(find(list,"故事章节"));
+        click("主页");layout();assertEquals(1,list.getCount());assertNotNull(find(list,"故事章节"));
         assertNotNull(find(list,"续听"));
-        click("本地");layout();assertEquals(0,list.getCount());
+        click("下载");layout();assertEquals(0,list.getCount());
         a.onBackPressed();layout();assertEquals("HOME",f("page").toString());
         list.performItemClick(list.getChildAt(1),1,1);layout();
         assertEquals("ALBUM",f("page").toString());
-        click("＋ 订阅");assertEquals(2,Listening.read(prefs,"shelf").size());
+        click("订阅");assertEquals(2,Listening.read(prefs,"shelf").size());
         a.onBackPressed();layout();assertEquals("HOME",f("page").toString());
-        click("订阅");layout();assertEquals(2,list.getCount());
+        click("订阅");layout();assertEquals(1,list.getCount());assertEquals(3,((ViewGroup)list.getChildAt(0)).getChildCount());
     }
  }
  @Test public void categories() throws Exception {

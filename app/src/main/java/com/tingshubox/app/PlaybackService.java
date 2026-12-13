@@ -96,6 +96,9 @@ public final class PlaybackService extends Service {
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                if(!switching&&reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO&&book!=null){
+                    int skip=prefs.getInt("skip"+book.id,0);if(skip>0)player.seekTo(skip*1000L);
+                }
                 if (!switching && player.isPlaying()) save(true);
                 updateNotification();
             }
@@ -148,9 +151,9 @@ public final class PlaybackService extends Service {
         albumTitle = title;
         count = tracks.size();
         int safeIndex = Math.max(0, Math.min(index, items.size() - 1));
-        try { player.setMediaItems(items, safeIndex, Math.max(0, startPosition)); }
+        try { player.setMediaItems(items, safeIndex, startPosition>0?startPosition:prefs.getInt("skip"+id,0)*1000L); }
         finally { switching=false; }
-        player.setPlaybackParameters(new PlaybackParameters(speed));
+        configure();
         player.prepare();
         player.play();
         updateNotification();
@@ -160,6 +163,12 @@ public final class PlaybackService extends Service {
     public String albumId() { return albumId; }
     public String albumTitle() { return albumTitle; }
     public int total() { return count; }
+    public void configure(){
+        speed=prefs.getFloat("speed"+albumId,prefs.getFloat("speed",1f));
+        player.setPlaybackParameters(new PlaybackParameters(speed));
+        player.setVolume(prefs.getFloat("vol"+albumId,1f));
+        player.setPauseAtEndOfMediaItems(!prefs.getBoolean("next"+albumId,true));
+    }
     public float speed() { return speed; }
     public void toggle() { if (player.isPlaying()) player.pause(); else { if (player.getPlayerError() != null) player.prepare(); player.play(); } }
     public void previous() {
@@ -180,7 +189,7 @@ public final class PlaybackService extends Service {
         for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - speed) < .01f) found = i;
         speed = speeds[(found + 1) % speeds.length];
         player.setPlaybackParameters(new PlaybackParameters(speed));
-        return speed;
+        prefs.edit().putFloat("speed"+albumId,speed).apply();return speed;
     }
 
     private Notification notification() {
