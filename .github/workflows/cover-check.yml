@@ -1,0 +1,38 @@
+name: Cover scrolling checks
+on:
+  push:
+    branches: [ cover-scroll-prefetch ]
+permissions:
+  contents: read
+jobs:
+  cover-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check public cover resize support
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/covers"
+          "$RUNNER_TEMP/covers/bin/pip" install --only-binary=:all: Pillow
+          "$RUNNER_TEMP/covers/bin/python" - <<'PY'
+          import io, json, urllib.request, urllib.parse
+          from PIL import Image
+          from concurrent.futures import ThreadPoolExecutor
+          data = json.load(open('app/src/main/assets/selection.json'))['items']
+          def sample(host):
+              urls = [b['cover_url'] for b in data if b['cover_url'].startswith('https://' + host + '/')]
+              for i,url in enumerate(urls[:2]):
+                  for query in ('', '?imageView2/2/w/240/h/240', '?x-oss-process=image/resize,m_lfit,w_240,h_240'):
+                      try:
+                          req = urllib.request.Request(url+query,headers={'User-Agent':'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36'})
+                          with urllib.request.urlopen(req,timeout=5) as r:
+                              body = r.read(5*1024*1024)
+                          with Image.open(io.BytesIO(body)) as image:
+                              print(host,i,query or 'original',image.size,len(body))
+                      except Exception as e:
+                          print(host,i,query or 'original',type(e).__name__,getattr(e,'code',''))
+          with ThreadPoolExecutor(2) as pool:
+              list(pool.map(sample,['file.tingyou8.vip','bookpic.lrts.me']))
+          PY
