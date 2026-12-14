@@ -217,4 +217,40 @@ public class CoverTest {
             } finally { second.close(); }
         }
     }
+
+    @Test public void fortyScreensReuseRowsAcrossTenPageBoundaries() throws Exception {
+        byte[] bytes = png();
+        AtomicInteger requests = new AtomicInteger();
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            requests.incrementAndGet();
+            return reply(chain,bytes);
+        }).build();
+        try (var activity = Robolectric.buildActivity(Activity.class)) {
+            Activity a = activity.setup().get();
+            Covers covers = new Covers(a,client);
+            try {
+                LinearLayout list = new LinearLayout(a);
+                a.setContentView(list);
+                FrameLayout[] cells = new FrameLayout[5];
+                for (int i=0;i<cells.length;i++) {
+                    cells[i] = covers.create(a,2,12);
+                    list.addView(cells[i]);
+                }
+                List<Book> rows = new ArrayList<>();
+                for (int i=0;i<205;i++) rows.add(book("deep"+i));
+                for (int first=0;first<rows.size();first+=5) {
+                    for (int i=0;i<cells.length;i++) covers.bind(cells[i],rows.get(first+i));
+                    int boundary = Math.min(rows.size(),(first/20+1)*20);
+                    int available = Math.min(rows.size(),boundary+20);
+                    covers.prefetch(rows.subList(0,boundary),rows.subList(boundary,available),
+                            first,first+5,false,true);
+                    int expected = Math.min(rows.size(),first+20);
+                    until(() -> requests.get()>=expected && Arrays.stream(cells)
+                            .allMatch(cell -> cell.getChildAt(0).getVisibility()==View.INVISIBLE));
+                    assertEquals("Unexpected repeat at row "+first,expected,requests.get());
+                }
+                assertEquals(rows.size(),requests.get());
+            } finally { covers.close(); }
+        }
+    }
 }

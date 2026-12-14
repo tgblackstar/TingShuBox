@@ -37,7 +37,9 @@ final class Covers {
     private final Set<String> ahead = new LinkedHashSet<>();
     private final LruCache<String,Bitmap> memory;
     private boolean closed;
-    private int writes;
+    // Only accessed from the serial maintenance worker. Avoid walking thousands of
+    // cache entries during long scrolling sessions unless the budget is reached.
+    private long diskBytes;
 
     private static final class Load {
         final String url;
@@ -357,7 +359,11 @@ final class Covers {
             try (OutputStream out = new BufferedOutputStream(new FileOutputStream(part))) {
                 if (!bitmap.compress(Bitmap.CompressFormat.WEBP,82,out)) return;
             }
-            if (part.renameTo(file) && ++writes % 24 == 0) trim();
+            long delta = part.length() - file.length();
+            if (part.renameTo(file)) {
+                diskBytes += delta;
+                if (diskBytes > DISK_LIMIT) trim();
+            }
         } catch (IOException | RuntimeException ignored) {
             // Disk full or cache purged. The in-memory copy is still usable.
         } finally { if (part != null) part.delete(); }
@@ -380,15 +386,15 @@ final class Covers {
         return Bitmap.createScaledBitmap(bitmap,Math.max(1,width*EDGE/side),Math.max(1,height*EDGE/side),true);
     }
     private void trim() {
+        diskBytes=0;
         File[] files=dir.listFiles((d,n)->n.endsWith(".img"));
         if(files==null) return;
-        long size=0;
-        for(File f:files) size+=f.length();
-        if(size<=DISK_LIMIT) return;
+        for(File f:files) diskBytes+=f.length();
+        if(diskBytes<=DISK_LIMIT) return;
         Arrays.sort(files,Comparator.comparingLong(File::lastModified));
         for(File f:files) {
-            if(size<=DISK_LIMIT*7/8) break;
-            long length=f.length(); if (f.delete()) size-=length;
+            if(diskBytes<=DISK_LIMIT*7/8) break;
+            long length=f.length(); if (f.delete()) diskBytes-=length;
         }
     }
     void close() {
