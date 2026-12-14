@@ -221,7 +221,11 @@ public class UiTest {
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();
         ListView list=(ListView)f("list");
+        // Reopen the channel after installing the fixture so eager prefetch uses only these rows.
+        waitForNetwork();
         setField("selection",Collections.emptyList());
+        ((Map<?,?>)f("expandedLists")).clear();
+        click("推荐");layout();
         int initial=list.getCount();
         Book first=(Book)list.getItemAtPosition(0);
         Method offer=MainActivity.class.getDeclaredMethod("addCandidates",List.class);
