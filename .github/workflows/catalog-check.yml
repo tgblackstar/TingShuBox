@@ -17,16 +17,14 @@ jobs:
               req=urllib.request.Request(site+path,headers={'User-Agent':'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36','Referer':site+'/'})
               return urllib.request.urlopen(req,timeout=35).read(8000000).decode()
           stories='评书|评话|讲古|单田芳|田连元|袁阔成|刘兰芳|王玥波|连丽如|张少佐'
-          for group in ['play','extract','评书']:
-              path='/tingyou-app/rank?type='+group+'&limit=200' if group!='评书' else '/tingyou-app/search?keyword='+urllib.parse.quote(group)+'&page=1&client=h5'
-              try: d=json.loads(get(path))['data']
+          for group in ['play','评书','白眉大侠','隋唐演义','三国演义','乱世枭雄']:
+              path='/tingyou-app/rank?type=play&limit=100' if group=='play' else '/tingyou-app/search?keyword='+urllib.parse.quote(group)+'&page=1&client=h5'
+              try:
+                  d=json.loads(get(path))['data']
+                  rows=d['items']
+                  print('coverage:',group,len(rows),[(x['title'][:10],x.get('cat'),x.get('album_id')) for x in rows if x.get('extracted')][:12])
               except Exception as e:
                   print('coverage:',group,type(e).__name__,getattr(e,'code',''))
-                  if getattr(e,'code',None)==429: break
-                  continue
-              rows=d['items']
-              print(group,list(d),len(rows),d.get('has_more'),d.get('total'),list(rows[0]))
-              print('usable',sum(bool(x.get('extracted') and x.get('album_id')) for x in rows),'story rows',sum(bool(re.search(stories,str(x))) for x in rows))
-              print('sample',[(x.get('title','')[:12],x.get('extracted'),x.get('album_id')) for x in rows[:4]])
-              time.sleep(4)
+                  break
+              time.sleep(13)
           PY
