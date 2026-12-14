@@ -135,7 +135,9 @@ public final class MainActivity extends Activity {
         topicPrefs=getSharedPreferences("topic_books",MODE_PRIVATE);
         covers=new Covers(this); api=new Api275(this);
         shelf.addAll(Listening.read(prefs,"shelf"));
+        downloadPrefs=AudioDownloads.prefs(this);
         restoreLocalFiles();
+        refreshDownloads();
         buildUi();
         show(Page.HOME);
         bound=bindService(new Intent(this,PlaybackService.class),connection,Context.BIND_AUTO_CREATE);
@@ -412,6 +414,7 @@ public final class MainActivity extends Activity {
         fetching=loading;
         boolean showMessage=!loading && page!=Page.BROWSE && !text.isEmpty();
         status.setVisibility(showMessage?View.VISIBLE:View.GONE);
+        hint.setOnClickListener(null);
         hint.setText(showMessage?text:"");
     }
     private void show(Page target) {
@@ -481,9 +484,15 @@ public final class MainActivity extends Activity {
                 clearHistory=action("清空",GREEN,MINT,()->confirmForget(null));
                 top.addView(clearHistory,size(-2,38));historyHint();break;
             case LOCAL:
-                scanDownloads();top.addView(icon(Glyph.DOWNLOAD,"系统下载",()->startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),size(42,42));
+                top.addView(icon(Glyph.DOWNLOAD,"系统下载",()->startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),size(42,42));
                 top.addView(action("＋ 导入音频",WHITE,GREEN,this::pickAudio),size(-2,38));
-                status(false,localTracks.isEmpty()?"可从手机导入 MP3、M4A 等音频文件。":"长按可从列表移除，不会删除手机文件");
+                LinearLayout storage=row();
+                storageSummary=label("",13,SUB,false);
+                storage.addView(storageSummary,fill(40));
+                manageButton=action("批量删除",INK,PALE,this::manageDownloads);
+                storage.addView(manageButton,size(-2,36));
+                header.addView(storage,gap(size(-1,44),16,0,16,4));
+                refreshDownloads();
                 break;
             case ALBUM:
                 header.removeAllViews();
@@ -902,31 +911,159 @@ public final class MainActivity extends Activity {
     private void albumHeaderRefresh(){header.removeAllViews();albumHeader();}
     private void updateFacts(){facts.setText(description(selectedBook));}
     private void info(Book b){new AlertDialog.Builder(this).setTitle(b.title).setMessage(description(b)+"\n集数："+b.count).setPositiveButton("关闭",null).show();}
-    private void download(Track t){
-        String name=selectedBook.shortTitle()+" "+t.title;
-        String path=t.sourceUri.substring(t.sourceUri.lastIndexOf('/')+1)+".mp3";
-        if(!path.matches("[0-9]+[.]mp3"))return;
-        try{
-            DownloadManager dm=getSystemService(DownloadManager.class);
-            if(new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC),path).isFile()){message("文件已存在，请查看下载");return;}
-            DownloadManager.Request req=new DownloadManager.Request(Uri.parse(t.sourceUri)).setTitle(name)
-                .addRequestHeader("Referer",Catalog275.HOST+"/book.html")
-                .setAllowedOverMetered(prefs.getBoolean("mobile",true))
-                .setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MUSIC,path);
-            long id=dm.enqueue(req);prefs.edit().putString("dl_"+id,name).apply();message("已加入下载");
-        }catch(Exception e){message("无法启动下载");}
+    private static final int PICK_FOLDER = 7204;
+    private final Map<String,AudioDownloads.Item> downloads = new java.util.LinkedHashMap<>();
+    private final java.util.concurrent.ExecutorService fileTasks = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private SharedPreferences downloadPrefs;
+    private TextView storageSummary, directoryLabel, manageButton;
+    private boolean deleting;
+
+    private void download(Track track) {
+        String title = selectedBook.shortTitle()+" "+track.title;
+        boolean mobile = prefs.getBoolean("mobile",true);
+        Context app = getApplicationContext();
+        fileTasks.execute(() -> {
+            String result = AudioDownloads.enqueue(app,track,title,mobile);
+            handler.post(() -> { if (!isDestroyed()) message(result); });
+        });
     }
-    private void scanDownloads(){
-        DownloadManager dm=getSystemService(DownloadManager.class);
-        try(Cursor c=dm.query(new DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL))){
-            while(c!=null&&c.moveToNext()){
-                long id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));String key="dl_"+id;
-                if(!prefs.contains(key))continue;
-                Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)continue;
-                localTracks.add(new Track(localTracks.size()+1,prefs.getString(key,"音频"),uri.toString()));
-                saveLocalFiles();prefs.edit().remove(key).apply();
+
+    private String fileSize(long bytes) {
+        return android.text.format.Formatter.formatFileSize(this,bytes);
+    }
+
+    private final SharedPreferences.OnSharedPreferenceChangeListener downloadListener = (sp,key) -> {
+        if (!deleting && (key == null || key.startsWith(AudioDownloads.PREFIX))) refreshDownloads();
+    };
+
+    private void refreshDownloads() {
+        localTracks.removeIf(t -> downloads.containsKey(t.sourceUri));
+        downloads.clear();
+        long total = 0;
+        int waiting = 0, failed = 0, blocked = 0;
+        for (AudioDownloads.Item item : AudioDownloads.items(downloadPrefs)) {
+            if (AudioDownloads.WAITING.equals(item.state)) waiting++;
+            if (AudioDownloads.FAILED.equals(item.state)) failed++;
+            if (AudioDownloads.BLOCKED.equals(item.state)) blocked++;
+            if (!AudioDownloads.READY.equals(item.state)) continue;
+            downloads.put(item.uri,item);
+            localTracks.add(new Track(localTracks.size()+1,item.title,item.uri));
+            total += item.bytes;
+        }
+        if (page != Page.LOCAL || storageSummary == null) return;
+        String summary = "已下载 "+downloads.size()+" 集 · "+fileSize(total);
+        if (waiting > 0) summary += "    下载中 "+waiting;
+        storageSummary.setText(summary);
+        manageButton.setEnabled(!downloads.isEmpty() && !deleting);
+        manageButton.setAlpha(manageButton.isEnabled()?1f:0.45f);
+        if (blocked > 0) status(false,blocked+" 集保存失败，检查原目录权限或空间后点此重试");
+        else if (failed > 0) status(false,failed+" 集下载失败，请在专辑页重新下载");
+        else status(false,localTracks.isEmpty() && waiting == 0 ? "可在专辑页下载，也可导入手机中的音频。" : "");
+        hint.setOnClickListener(blocked > 0 ? v -> {
+            AudioDownloads.schedule(this);
+            message("正在重试保存");
+        } : null);
+        adapter.notifyDataSetChanged();
+    }
+
+    private void manageDownloads() {
+        List<AudioDownloads.Item> items = new ArrayList<>(downloads.values());
+        if (items.isEmpty() || deleting) return;
+        String[] labels = new String[items.size()];
+        boolean[] selected = new boolean[items.size()];
+        for (int i=0; i<items.size(); i++) {
+            AudioDownloads.Item item = items.get(i);
+            labels[i] = item.title+"\n"+fileSize(item.bytes);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("选择要删除的下载")
+                .setMultiChoiceItems(labels,selected,(d,i,on) -> selected[i]=on)
+                .setNeutralButton("全选",null).setNegativeButton("取消",null)
+                .setPositiveButton("删除",null).show();
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            boolean all = true;
+            for (boolean checked : selected) all &= checked;
+            for (int i=0; i<selected.length; i++) {
+                selected[i] = !all;
+                dialog.getListView().setItemChecked(i,!all);
             }
-        }catch(Exception ignored){}
+            ((TextView)v).setText(all?"全选":"取消全选");
+        });
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<AudioDownloads.Item> chosen = new ArrayList<>();
+            for (int i=0; i<selected.length; i++) if (selected[i]) chosen.add(items.get(i));
+            if (chosen.isEmpty()) { message("请选择音频"); return; }
+            dialog.dismiss();
+            confirmDelete(chosen);
+        });
+    }
+
+    private void confirmDelete(List<AudioDownloads.Item> items) {
+        if (deleting) { message("正在删除，请稍候"); return; }
+        long total = 0;
+        for (AudioDownloads.Item item : items) total += item.bytes;
+        String detail = items.size()==1 ? items.get(0).title+"\n"+AudioDownloads.directoryName(items.get(0).tree)
+                : "选中的 "+items.size()+" 集";
+        new AlertDialog.Builder(this).setTitle("删除音频文件？")
+                .setMessage(detail+"\n共 "+fileSize(total)+"，将删除实际文件及对应的本地播放记录。此操作无法撤销。")
+                .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which) -> {
+                    deleting = true;
+                    refreshDownloads();
+                    Context app = getApplicationContext();
+                    fileTasks.execute(() -> {
+                        java.util.Set<String> removed = new java.util.HashSet<>();
+                        for (AudioDownloads.Item item : items) {
+                            if (AudioDownloads.delete(app,item)) removed.add(item.uri);
+                        }
+                        handler.post(() -> {
+                            deleting = false;
+                            if (playback != null && bound) playback.removeLocal(removed);
+                            for (String uri : removed) Listening.forget(prefs,"local:"+uri);
+                            if (isDestroyed()) return;
+                            refreshDownloads();
+                            updatePlayer();
+                            int failures = items.size()-removed.size();
+                            message("已删除 "+removed.size()+" 个文件"+(failures==0?"":"，"+failures+" 个失败，请检查目录权限"));
+                        });
+                    });
+                }).show();
+    }
+
+    private String directoryText() {
+        return AudioDownloads.directoryName(downloadPrefs.getString(AudioDownloads.DIRECTORY,""));
+    }
+
+    private void directoryOptions() {
+        new AlertDialog.Builder(this).setTitle("默认下载路径")
+                .setMessage(directoryText()+"\n\n更改后仅影响新下载。请选择可写的子文件夹。")
+                .setNegativeButton("取消",null).setNeutralButton("恢复默认",(d,w) -> setDirectory(""))
+                .setPositiveButton("选择文件夹",(d,w) -> {
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    try { startActivityForResult(pick,PICK_FOLDER); }
+                    catch (ActivityNotFoundException e) { message("系统文件夹选择器不可用"); }
+                }).show();
+    }
+
+    private void setDirectory(String tree) {
+        downloadPrefs.edit().putString(AudioDownloads.DIRECTORY,tree).apply();
+        if (directoryLabel != null) directoryLabel.setText(directoryText());
+        message("新下载将保存到 "+directoryText());
+    }
+
+    private void acceptFolder(Uri tree) {
+        try {
+            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            getContentResolver().takePersistableUriPermission(tree,flags);
+            String column = android.provider.DocumentsContract.Document.COLUMN_FLAGS;
+            try (Cursor c = getContentResolver().query(AudioDownloads.folder(tree),new String[]{column},null,null,null)) {
+                if (c == null || !c.moveToFirst() ||
+                        (c.getInt(0) & android.provider.DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE)==0) {
+                    message("该目录不可写，请重新选择"); return;
+                }
+            }
+            setDirectory(tree.toString());
+        } catch (RuntimeException e) { message("无法保存文件夹权限，请重新选择"); }
     }
     private int realIndex(int i){return reverse?chapters.size()-1-i:i;}
     private void locate(){
@@ -1035,8 +1172,14 @@ public final class MainActivity extends Activity {
         if(page==Page.LATER&&i<later.size()){star(later.get(i));show(Page.LATER);return true;}
         if(page!=Page.LOCAL || i>=localTracks.size())return false;
         Track t=localTracks.get(i);
+        AudioDownloads.Item item=downloads.get(t.sourceUri);
+        if(item!=null){
+            confirmDelete(java.util.Collections.singletonList(item));
+            return true;
+        }
         new AlertDialog.Builder(this).setTitle("从列表移除？").setMessage(t.title+"\n不会删除手机原文件。")
             .setPositiveButton("移除",(dialog,w)->{
+                if(playback!=null)playback.removeLocal(java.util.Collections.singleton(t.sourceUri));
                 forget(Listening.local(t).id);localTracks.remove(t);saveLocalFiles();show(Page.LOCAL);
             }).setNegativeButton("取消",null).show();return true;
     }
@@ -1113,11 +1256,20 @@ public final class MainActivity extends Activity {
     }
     private void message(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override protected void onStart(){
+        downloadPrefs.registerOnSharedPreferenceChangeListener(downloadListener);
+        refreshDownloads();
+        for(AudioDownloads.Item item:AudioDownloads.items(downloadPrefs)){
+            if(AudioDownloads.WAITING.equals(item.state)){
+                AudioDownloads.schedule(this);
+                break;
+            }
+        }
         super.onStart();started=true;queuePage();prefs.registerOnSharedPreferenceChangeListener(listener);
         if(page==Page.HISTORY){readHistory();historyHint();}
         adapter.notifyDataSetChanged();handler.post(ticker);
     }
     @Override protected void onStop(){
+        downloadPrefs.unregisterOnSharedPreferenceChangeListener(downloadListener);
         started=false;list.removeCallbacks(loadNearEnd);pageQueued=false;list.resetThumb();
         prefs.unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacks(ticker);
         super.onStop();
@@ -1138,7 +1290,9 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
+        fileTasks.shutdown();
         if(bound)unbindService(connection);
+        bound=false;
         api.shutdown();metrics.close();covers.close();super.onDestroy();
     }
     private void restoreLocalFiles() {
@@ -1155,6 +1309,7 @@ public final class MainActivity extends Activity {
     private void saveLocalFiles() {
         JSONArray arr = new JSONArray();
         for (Track t : localTracks) {
+            if (downloads.containsKey(t.sourceUri)) continue;
             JSONObject v = new JSONObject();
             try { v.put("uri", t.sourceUri); v.put("name", t.title); }
             catch (JSONException ignored) { }
@@ -1183,7 +1338,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) acceptFolder(data.getData());
+            return;
+        }
         if (requestCode != PICK_AUDIO || resultCode != Activity.RESULT_OK || data == null) return;
+        int before = localTracks.size();
         int flags = data.getFlags();
         ClipData clip = data.getClipData();
         if (clip != null) {
@@ -1191,7 +1351,7 @@ public final class MainActivity extends Activity {
         } else if (data.getData() != null) addAudio(data.getData(), flags);
         saveLocalFiles();
         show(Page.LOCAL);
-        status(false, "已导入 " + localTracks.size() + " 个本地音频文件");
+        message("已导入 " + (localTracks.size()-before) + " 个本地音频文件");
     }
 
     private void populate(){
@@ -1327,10 +1487,11 @@ public final class MainActivity extends Activity {
             prefs.edit().putBoolean("nav"+i,on).apply();nav.getChildAt(i+1).setVisibility(on?View.VISIBLE:View.GONE);
         }).setPositiveButton("完成",null).show();
     }
-    private void setting(LinearLayout box,int symbol,String name,String detail,Runnable click,String key,boolean initial){
+    private TextView setting(LinearLayout box,int symbol,String name,String detail,Runnable click,String key,boolean initial){
         LinearLayout r=row();r.addView(icon(symbol,name,null),size(56,46));
         LinearLayout pair=col();pair.addView(label(name,16,INK,false),size(-1,25));
-        if(!detail.isEmpty()){TextView desc=label(detail,13,SUB,false);desc.setMaxLines(2);pair.addView(desc,size(-1,-2));}
+        TextView desc=label(detail,13,SUB,false);
+        if(!detail.isEmpty()){desc.setMaxLines(2);pair.addView(desc,size(-1,-2));}
         r.addView(pair,gap(fill(-2),14,0,12,0));
         if(key!=null){
             Switch sw=new Switch(this);sw.setChecked(prefs.getBoolean(key,initial));
@@ -1338,6 +1499,7 @@ public final class MainActivity extends Activity {
             r.addView(sw,gap(size(-2,48),0,0,14,0));r.setOnClickListener(v->sw.toggle());
         }else r.setOnClickListener(v->click.run());
         r.setTag(name+detail);box.addView(r,size(-1,76));
+        return desc;
     }
     private void settings(boolean album){
         Dialog d=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
@@ -1363,6 +1525,7 @@ public final class MainActivity extends Activity {
             }).show(),null,false);
             setting(box,Glyph.PLAY,"播放","默认播放速度",()->chooseSpeed(""),null,false);
             setting(box,Glyph.DOWNLOAD,"下载","允许使用移动数据下载",null,"mobile",true);
+            directoryLabel=setting(box,Glyph.DOWNLOAD,"默认下载路径",directoryText(),this::directoryOptions,null,false);
             setting(box,Glyph.SHARE,"导出订阅","分享订阅书单",()->share(namesOf(shelf)),null,false);
             setting(box,Glyph.INFO,"通知","播放通知权限",()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())),null,false);
             setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
@@ -1510,10 +1673,24 @@ public final class MainActivity extends Activity {
             long length=current&&playback.player().getDuration()>0?playback.player().getDuration():saved&&e.duration>0?e.duration:t.seconds*1000L;
             down.setVisibility(local?GONE:VISIBLE);down.setOnClickListener(v->download(t));down.setFocusable(false);
             card.setBackground(rounded(current?MINT:BG,0));main.setText(t.title);main.setTextColor(current?GREEN:INK);
-            side.setVisibility(GONE);byline.setVisibility(GONE);
+            side.setVisibility(local && downloads.containsKey(t.sourceUri)?VISIBLE:GONE);
+            if(local){
+                side.setText("删除");
+                side.setOnClickListener(v->{
+                    AudioDownloads.Item item=downloads.get(t.sourceUri);
+                    if(item!=null)confirmDelete(java.util.Collections.singletonList(item));
+                });
+            }
+            byline.setVisibility(GONE);
             String info=current?(playback.player().isPlaying()?"正在播放":"当前章节"):saved?"上次听到":local?"本地音频":"第 "+t.number+" 条";
             if(pos>0)info+="   ·   "+asTime(pos);
             if(length>0)info+=(pos>0?" / ":"   ·   ")+asTime(length);
+            if(local){
+                AudioDownloads.Item item=downloads.get(t.sourceUri);
+                info=item==null?"手机导入":"已下载 · "+fileSize(item.bytes);
+                if(current)info+=" · 正在收听";
+                else if(pos>0)info+=" · "+asTime(pos);
+            }
             meta.setText(info);meta.setTextColor(current||saved?GREEN:SUB);progress(pos,length);
         }
     }

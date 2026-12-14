@@ -37,8 +37,38 @@ public class UiTest {
     root.layout(0,0,1080,2112);
  }
  @Before public void setup(){
+    AudioDownloads.prefs(RuntimeEnvironment.getApplication()).edit().clear().commit();
     prefs=RuntimeEnvironment.getApplication().getSharedPreferences("tingbox_library",0);
     prefs.edit().clear().putString("last_query","测试").putString("shelf",Listening.encode(List.of(b))).putLong("sync_picks",System.currentTimeMillis()).putLong("sync_popular",System.currentTimeMillis()).apply();
+ }
+ @Test public void downloadedFileDeletion() throws Exception {
+    Context app = RuntimeEnvironment.getApplication();
+    SharedPreferences storage = AudioDownloads.prefs(app);
+    String key = AudioDownloads.PREFIX+"12345";
+    org.json.JSONObject record = new org.json.JSONObject().put("title","测试下载").put("id",12)
+            .put("state",AudioDownloads.READY).put("bytes",4);
+    java.io.File file = new AudioDownloads.Item(key,record).file(app);
+    file.getParentFile().mkdirs();
+    java.nio.file.Files.write(file.toPath(),new byte[]{1,2,3,4});
+    record.put("uri",android.net.Uri.fromFile(file).toString());
+    AudioDownloads.Item item = new AudioDownloads.Item(key,record);
+    assertTrue(item.save(storage));
+    storage.edit().putString(AudioDownloads.DIRECTORY,"content://example/tree/primary%3AMusic").commit();
+    assertEquals("内部存储/Music",AudioDownloads.directoryName(storage.getString(AudioDownloads.DIRECTORY,"")));
+    assertEquals("",AudioDownloads.items(storage).get(0).tree);
+    AudioDownloads.Item stale = new AudioDownloads.Item(key,record.put("id",999));
+    assertFalse(AudioDownloads.delete(app,stale));
+    assertTrue(file.exists());
+    try (var control=Robolectric.buildActivity(MainActivity.class)) {
+        a=control.setup().get();layout();click("下载");layout();
+        ListView list=(ListView)f("list");
+        assertEquals(1,list.getCount());
+        assertNotNull(find(list,"删除"));
+        assertNotNull(find((View)f("root"),"批量删除"));
+        assertTrue(AudioDownloads.delete(app,item));
+        assertFalse(file.exists());
+        assertTrue(AudioDownloads.items(storage).isEmpty());
+    }
  }
  @Test public void history(){
     Listening.save(prefs,b,t,9,267812,600000,true);

@@ -67,6 +67,34 @@ public final class PlaybackService extends Service {
         heard=i;
         Listening.save(prefs,b,queue.get(i),i,player.getCurrentPosition(),player.getDuration(),promote || newTrack);
     }
+    public void removeLocal(java.util.Set<String> uris) {
+        if (!Listening.LOCAL.equals(albumId) || uris.isEmpty()) return;
+        int index = player.getCurrentMediaItemIndex();
+        boolean currentRemoved = index >= 0 && index < queue.size() && uris.contains(queue.get(index).sourceUri);
+        switching = true;
+        try {
+            if (currentRemoved) {
+                player.pause();
+                clock.removeCallbacks(checkpoint);
+                heard = -1;
+            }
+            for (int i = queue.size()-1; i >= 0; i--) {
+                if (!uris.contains(queue.get(i).sourceUri)) continue;
+                queue.remove(i);
+                if (heard > i) heard--;
+                player.removeMediaItem(i);
+            }
+            count = queue.size();
+            if (count == 0) {
+                player.stop();
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foreground = false;
+                stopSelf();
+            }
+        } finally { switching = false; }
+        updateNotification();
+    }
+
     public void forget(String id) {
         Book active = currentBook();
         if (active!=null && (id==null || id.equals(active.id))) {
