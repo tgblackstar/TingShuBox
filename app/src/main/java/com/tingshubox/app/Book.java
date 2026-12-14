@@ -11,6 +11,7 @@ public final class Book {
     public final String cover;
     public final int count;
     String intro="",genre="";
+    String discoveryKey;
     Book describe(JSONObject obj){
         intro=obj.optString("intro",obj.optString("description",obj.optString("summary",""))).replaceAll("<[^>]*>","").trim();
         genre=obj.optString("category_name",obj.optString("genre",""));

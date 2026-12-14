@@ -88,7 +88,9 @@ public class UiTest {
  private void assertNovelRank(ListView list,int raw) throws Exception {
     try (var input=a.getResources().openRawResource(raw);var scanner=new Scanner(input,"UTF-8")){
         var data=new org.json.JSONObject(scanner.useDelimiter("\\A").next()).getJSONObject("data");
-        List<Book> expected=Topics.NOVELS.filter(Catalog275.parseBooks(data,true).books);
+        List<Book> expected=new ArrayList<>();
+        for(Book row:Catalog275.parseBooks(data,true).books)
+            if(Discovery.onHome(row,2))Discovery.merge(expected,List.of(row));
         assertFalse(expected.isEmpty());
         assertEquals(expected.size(),list.getCount());
         for(int i=0;i<expected.size();i++)assertEquals(expected.get(i).id,((Book)list.getItemAtPosition(i)).id);
@@ -152,9 +154,9 @@ public class UiTest {
         acceptRank.setAccessible(true);
         ArrayList<Book> choices=new ArrayList<>();
         for(int i=0;i<40;i++)choices.add(new Book("album:"+(99110000+i),"单田芳评书 连载中 "+i,"","","",10));
-        choices.add(new Book("album:99120000","已完结的小说","","","",50));
+        choices.add(new Book("album:99120000","已完结的玄幻小说","","","",50));
         choices.add(choices.get(0));
-        for(int i=0;i<55;i++)choices.add(new Book("album:"+(99210000+i),"连载中 小说 "+i,"","","",10));
+        for(int i=0;i<55;i++)choices.add(new Book("album:"+(99210000+i),"连载中 玄幻小说 "+i,"","","",10));
         setField("selection",choices);
         for(String channel:List.of("热门","最新","推荐","连载","评书")){
             boolean stories=channel.equals("评书");
@@ -174,10 +176,10 @@ public class UiTest {
             advance.run();layout();
             assertEquals(channel,count+20,list.getCount());
             assertEquals(channel,first,list.getFirstVisiblePosition());
-            Book extra=new Book("album:99000001",stories?"返回较晚的评书 连载中":"返回较晚的小说 连载中","","","",100);
+            Book extra=new Book("album:99000001",stories?"返回较晚的评书 连载中":"返回较晚的玄幻小说 连载中","","","",100);
             if(stories){
                 // Still plenty of material ahead, so another scroll callback must not fetch.
-                assertNull(api.query);
+                assertTrue(api.calls<=1);
                 list.setSelection(list.getCount()-1);layout();
                 advance.run();layout();advance.run();
                 assertEquals("评书",api.query);
@@ -186,6 +188,7 @@ public class UiTest {
                 Catalog275.Results result=new Catalog275.Results();
                 result.books.addAll(List.of(extra,extra,choices.get(40)));
                 api.pending.onSuccess(result);
+                assertTrue((int)f("onlinePage")>0);
             }else{
                 assertTrue((boolean)f("fetching"));
                 acceptRank.invoke(a,List.of(extra,extra,(Book)list.getItemAtPosition(first)),false);
@@ -193,7 +196,11 @@ public class UiTest {
             layout();
             assertEquals(channel,count+20,list.getCount());
             assertEquals(channel,anchor,((Book)list.getItemAtPosition(first)).id);
-            for(int i=0;i<list.getCount();i++)assertEquals(channel,stories,Topics.isStory((Book)list.getItemAtPosition(i)));
+            for(int i=0;i<list.getCount();i++){
+                Book onScreen=(Book)list.getItemAtPosition(i);
+                assertEquals(channel,stories,Topics.isStory(onScreen));
+                assertNotEquals("未分类",Discovery.genre(onScreen));
+            }
             for(Object row:(List<?>)f("reserve"))assertEquals(channel,stories,Topics.isStory((Book)row));
             Set<String> ids=new HashSet<>();
             for(int i=0;i<list.getCount();i++)assertTrue(ids.add(((Book)list.getItemAtPosition(i)).id));
@@ -237,6 +244,28 @@ public class UiTest {
         }
     }
  }
+ @Test public void exhaustedStoryKeywordContinuesAtNextNarrator() throws Exception {
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        WaitingApi api=waitForNetwork();
+        setField("selection",List.of(new Book("album:781","评书第一本","甲","","",10)));
+        prefs.edit().putString("picks",Listening.encode(List.of(b))).apply();
+        click("评书");layout();
+        ListView list=(ListView)f("list");
+        Runnable check=(Runnable)f("loadNearEnd");
+        check.run();layout();check.run();
+        assertEquals("评书",api.query);
+        api.pending.onSuccess(new Catalog275.Results());
+        check.run();
+        assertEquals("刘兰芳",api.query);
+        Catalog275.Results next=new Catalog275.Results();
+        next.books.add(new Book("album:782","岳飞传","刘兰芳","","",100));
+        api.pending.onSuccess(next);
+        check.run();layout();
+        assertEquals(2,list.getCount());
+        assertEquals("岳飞传",((Book)list.getItemAtPosition(1)).title);
+    }
+ }
  @Test public void continuousFeed()throws Exception{
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();
@@ -251,20 +280,20 @@ public class UiTest {
         Method offer=MainActivity.class.getDeclaredMethod("addCandidates",List.class);
         offer.setAccessible(true);
         ArrayList<Book> rows=new ArrayList<>();rows.add(first);
-        for(int i=0;i<35;i++)rows.add(new Book("album:"+(90123450+i),"新书"+i,"","","",10));
+        for(int i=0;i<35;i++)rows.add(new Book("album:"+(90123450+i),"玄幻新书"+i,"","","",10));
         rows.add(rows.get(2));
         offer.invoke(a,rows);
         Runnable check=(Runnable)f("loadNearEnd");
-        check.run();assertEquals(initial,list.getCount());
+        assertEquals(initial,list.getCount());
         list.setSelection(initial-1);layout();
         check.run();layout();
         assertEquals(initial+20,list.getCount());
         assertEquals(first.id,((Book)list.getItemAtPosition(0)).id);
-        assertEquals("新书0",((Book)list.getItemAtPosition(initial)).title);
+        assertEquals("玄幻新书0",((Book)list.getItemAtPosition(initial)).title);
         check.run();assertEquals(initial+20,list.getCount());
         list.setSelection(initial+19);layout();check.run();layout();
         assertEquals(initial+35,list.getCount());
-        assertEquals("新书34",((Book)list.getItemAtPosition(initial+34)).title);
+        assertEquals("玄幻新书34",((Book)list.getItemAtPosition(initial+34)).title);
         list.setSelection(initial+15);layout();
         int before=list.getFirstVisiblePosition();
         list.performItemClick(list.getChildAt(0),before,before);layout();

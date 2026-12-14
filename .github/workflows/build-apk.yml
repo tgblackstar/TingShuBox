@@ -31,6 +31,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
+      - name: Supplement the offline storytelling catalog
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 app/prepare_stories.py
       - name: Prepare compact artwork for the bundled lists
         continue-on-error: true
         timeout-minutes: 5
@@ -43,7 +47,7 @@ jobs:
       - name: Upload unsigned release
         uses: actions/upload-artifact@v7
         with:
-          name: TingShuBox-v0.4.9-unsigned
+          name: TingShuBox-v0.4.10-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
       - name: Run UI tests
