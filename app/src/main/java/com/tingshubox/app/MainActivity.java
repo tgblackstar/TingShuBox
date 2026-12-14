@@ -360,6 +360,7 @@ public final class MainActivity extends Activity {
         pagingError="";
     }
     private void appended(int before,int after){
+        if (after > before) queueCoverWindow();
         emptyPages=after>before?0:emptyPages+1;
         boolean more = page==Page.HOME ? onlinePage>0 : page==Page.SEARCH ? nextPage>0 : topicNext>0;
         if(more && emptyPages>=MAX_SKIPPED_PAGES){
@@ -390,6 +391,8 @@ public final class MainActivity extends Activity {
             reserve.add(b);
         }
         if(channel==0)reserve.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
+        // Page data may arrive after the finger stops. Don't wait for another scroll event.
+        queueCoverWindow();
     }
     private void appendBatch(){
         int before=feed.size(),n=Math.min(20,reserve.size());
@@ -407,7 +410,13 @@ public final class MainActivity extends Activity {
         addCandidates(choices);
     }
     private int lastCoverRow;
+    private long lastRowChange, fastUntil;
     private boolean backwards, coverFrameQueued;
+    private void queueCoverWindow() {
+        if (!started || coverFrameQueued) return;
+        coverFrameQueued = true;
+        list.postOnAnimation(warmCovers);
+    }
     private final Runnable warmCovers = () -> {
         coverFrameQueued = false;
         if (!started || list.getChildCount() == 0) return;
@@ -415,15 +424,24 @@ public final class MainActivity extends Activity {
                 && page != Page.LATER && page != Page.DASH) return;
         int columns = page == Page.SHELF ? cols() : 1;
         int first = list.getFirstVisiblePosition();
-        if (first != lastCoverRow) backwards = first < lastCoverRow;
-        lastCoverRow = first;
-        covers.prefetch(books(),first*columns,(list.getLastVisiblePosition()+1)*columns,backwards);
+        long now = SystemClock.uptimeMillis();
+        int delta = first - lastCoverRow;
+        if (delta != 0) {
+            backwards = delta < 0;
+            if (Math.abs(delta) > 1 || (lastRowChange != 0 && now-lastRowChange < 180))
+                fastUntil = now + 450;
+            lastRowChange = now;
+            lastCoverRow = first;
+        }
+        covers.prefetch(books(),page == Page.HOME ? reserve : java.util.Collections.emptyList(),
+                first*columns,(list.getLastVisiblePosition()+1)*columns,backwards,now < fastUntil);
     };
 
     private void resetCoverWindow() {
         list.removeCallbacks(warmCovers);
         coverFrameQueued = backwards = false;
         lastCoverRow = 0;
+        lastRowChange = fastUntil = 0;
         covers.prefetch(java.util.Collections.emptyList(),0,0,false);
     }
 
@@ -479,10 +497,7 @@ public final class MainActivity extends Activity {
         list.setOnItemLongClickListener((p,v,i,id)->longPress(i));
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScroll(AbsListView view,int first,int visible,int total){
-                if (started && visible > 0 && !coverFrameQueued) {
-                    coverFrameQueued = true;
-                    list.postOnAnimation(warmCovers);
-                }
+                if (visible > 0) queueCoverWindow();
                 int lead=page==Page.HOME?Math.max(PREFETCH_ROWS,pageLead(visible)):pageLead(visible);
                 if(visible>0&&first+visible>=total-lead)queuePage();
             }
@@ -1422,7 +1437,7 @@ public final class MainActivity extends Activity {
                 break;
             }
         }
-        super.onStart();started=true;queuePage();prefs.registerOnSharedPreferenceChangeListener(listener);
+        super.onStart();started=true;queuePage();queueCoverWindow();prefs.registerOnSharedPreferenceChangeListener(listener);
         if(page==Page.HISTORY){readHistory();historyHint();}
         adapter.notifyDataSetChanged();handler.post(ticker);
     }

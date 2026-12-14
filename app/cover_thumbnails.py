@@ -1,4 +1,4 @@
-"""Generate a small offline first screen from the app's bundled public book lists."""
+"""Generate offline thumbnails from the app's bundled public book lists."""
 import hashlib
 import io
 import json
@@ -46,8 +46,7 @@ rows = []
 for name in ("picks", "popular"):
     rows.extend(json.loads((root / f"res/raw/{name}.json").read_text())["data"]["items"])
 selection = json.loads((root / "assets/selection.json").read_text())["items"]
-rows.extend(selection[:16])
-rows.extend([book for book in selection if "评书" in book["title"]][:10])
+rows.extend(selection)
 urls = list(dict.fromkeys(row["cover_url"] for row in rows if row.get("cover_url")))
 with ThreadPoolExecutor(max_workers=4) as pool:
     print("Prepared", sum(pool.map(thumbnail, urls)), "of", len(urls), "thumbnails")

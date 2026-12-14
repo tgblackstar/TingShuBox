@@ -116,4 +116,105 @@ public class CoverTest {
             }
         }
     }
+
+    @Test public void windowCrossesReserveAndReversesWithoutRequestingDuplicates() throws Exception {
+        byte[] bytes = png();
+        Set<String> urls = ConcurrentHashMap.newKeySet();
+        AtomicInteger requests = new AtomicInteger();
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            requests.incrementAndGet();
+            urls.add(chain.request().url().encodedPath());
+            return reply(chain,bytes);
+        }).build();
+        try (var activity = Robolectric.buildActivity(Activity.class)) {
+            Covers covers = new Covers(activity.setup().get(),client);
+            try {
+                List<Book> rows = new ArrayList<>();
+                for (int i=0;i<140;i++) rows.add(book("row"+i));
+                // The viewport ends two rows before the end of the published page.
+                covers.prefetch(rows.subList(0,100),rows.subList(100,140),93,98,false,false);
+                until(() -> urls.size()==10);
+                for (int i=98;i<108;i++) assertTrue(urls.contains("/row"+i+".png"));
+                covers.prefetch(rows.subList(0,120),rows.subList(120,140),93,98,false,true);
+                until(() -> urls.size()==15);
+                assertTrue(urls.contains("/row112.png"));
+                assertFalse(urls.contains("/row113.png"));
+                covers.prefetch(rows,93,98,true);
+                until(() -> urls.size()==25);
+                for (int i=83;i<93;i++) assertTrue(urls.contains("/row"+i+".png"));
+                assertEquals(25,requests.get());
+            } finally { covers.close(); }
+        }
+    }
+
+    @Test public void idlePrefetchBorrowsFourSlotsButLeavesRoomForVisibleImages() throws Exception {
+        byte[] bytes = png();
+        AtomicInteger background = new AtomicInteger();
+        CountDownLatch release = new CountDownLatch(1);
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            if (chain.request().url().encodedPath().contains("background")) {
+                background.incrementAndGet();
+                try { release.await(10,TimeUnit.SECONDS); }
+                catch (InterruptedException ex) { throw new InterruptedIOException(); }
+            }
+            return reply(chain,bytes);
+        }).build();
+        try (var activity = Robolectric.buildActivity(Activity.class)) {
+            Activity a = activity.setup().get();
+            Covers covers = new Covers(a,client);
+            try {
+                List<Book> rows = new ArrayList<>();
+                for (int i=0;i<20;i++) rows.add(book("background"+i));
+                covers.prefetch(rows,0,5,false);
+                until(() -> background.get()==4);
+                LinearLayout list = new LinearLayout(a);
+                a.setContentView(list);
+                FrameLayout one = covers.create(a,2,12), two = covers.create(a,2,12);
+                list.addView(one);
+                list.addView(two);
+                covers.bind(one,book("here1"));
+                covers.bind(two,book("here2"));
+                until(() -> one.getChildAt(0).getVisibility()==View.INVISIBLE
+                        && two.getChildAt(0).getVisibility()==View.INVISIBLE);
+                assertEquals(4,background.get());
+                assertEquals(1,release.getCount());
+            } finally { release.countDown(); covers.close(); }
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void diskThumbnailSurvivesNewLoaderWithoutNetwork() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Bitmap large = Bitmap.createBitmap(1000,750,Bitmap.Config.ARGB_8888);
+        large.eraseColor(android.graphics.Color.BLUE);
+        assertTrue(large.compress(Bitmap.CompressFormat.PNG,100,out));
+        byte[] bytes = out.toByteArray();
+        AtomicInteger requests = new AtomicInteger();
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            requests.incrementAndGet();
+            return reply(chain,bytes);
+        }).build();
+        try (var activity = Robolectric.buildActivity(Activity.class)) {
+            Activity a = activity.setup().get();
+            Book item = book("persist");
+            File file = new File(new File(a.getCacheDir(),"covers"),Covers.cacheKey(item.cover)+".img");
+            Covers first = new Covers(a,client);
+            try {
+                first.prefetch(List.of(book("before"),item),0,1,false);
+                until(file::isFile);
+                Bitmap saved = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath());
+                assertNotNull(saved);
+                assertEquals(320,saved.getWidth());
+                assertEquals(240,saved.getHeight());
+            } finally { first.close(); }
+            Covers second = new Covers(a,client);
+            try {
+                FrameLayout frame = second.create(a,2,12);
+                a.setContentView(frame);
+                second.bind(frame,item);
+                until(() -> frame.getChildAt(0).getVisibility()==View.INVISIBLE);
+                assertEquals(1,requests.get());
+            } finally { second.close(); }
+        }
+    }
 }

@@ -21,11 +21,18 @@ final class Covers {
     private final File dir;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final android.content.res.AssetManager assets;
+    // Visible cache hits must not queue behind a full window of speculative decodes.
+    private final ExecutorService visibleDisk = Executors.newSingleThreadExecutor();
     private final ExecutorService disk = Executors.newFixedThreadPool(2);
-    private final ExecutorService network = Executors.newFixedThreadPool(6);
-    private final ExecutorService maintenance = Executors.newSingleThreadExecutor();
+    private static final int MAX_ACTIVE = 6, MAX_AHEAD = 32, EDGE = 320;
+    private static final long DISK_LIMIT = 256L * 1024 * 1024;
+    private final ExecutorService network = Executors.newFixedThreadPool(MAX_ACTIVE);
+    // Slow flash storage must not retain an unbounded queue of bitmaps.
+    private final ExecutorService maintenance = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(12), new ThreadPoolExecutor.DiscardPolicy());
     private final OkHttpClient http;
     private final LruCache<String,Long> failedAt = new LruCache<>(128);
+    private final LruCache<String,Long> failedPrefetch = new LruCache<>(128);
     private final Map<String,Load> pending = new LinkedHashMap<>();
     private final Set<String> ahead = new LinkedHashSet<>();
     private final LruCache<String,Bitmap> memory;
@@ -38,6 +45,9 @@ final class Covers {
         Future<?> lookup;
         File file;
         Call call;
+        volatile boolean downloaded;
+        boolean retiring;
+        boolean invalid;
         Load(String url) { this.url = url; }
     }
 
@@ -117,7 +127,7 @@ final class Covers {
         // ListView may detach and reattach the same view in one layout pass.
         if (load.targets.isEmpty()) main.post(() -> {
             if (pending.get(load.url) == load && load.targets.isEmpty() && !ahead.contains(load.url)) {
-                cancel(load);
+                retire(load);
                 dispatch();
             }
         });
@@ -129,18 +139,43 @@ final class Covers {
         if (load.call != null) load.call.cancel();
     }
 
+    // A recycled row can come right back during a direction change. Keep an in-flight
+    // transfer briefly, but never start a download outside the new window.
+    private void retire(Load load) {
+        if (load.call == null) { cancel(load); return; }
+        if (load.retiring || load.downloaded) return;
+        load.retiring = true;
+        main.postDelayed(() -> {
+            load.retiring = false;
+            if (pending.get(load.url) == load && load.targets.isEmpty()
+                    && !ahead.contains(load.url) && !load.downloaded) {
+                cancel(load);
+                dispatch();
+            }
+        },120);
+    }
+
     void prefetch(List<Book> books,int first,int end,boolean backwards) {
+        prefetch(books,Collections.emptyList(),first,end,backwards,false);
+    }
+
+    void prefetch(List<Book> books,List<Book> reserve,int first,int end,boolean backwards,boolean fast) {
         if (closed) return;
         ahead.clear();
-        int limit = Math.min(10,Math.max(4,end-first+2));
+        int limit = Math.min(MAX_AHEAD,Math.max(4,(end-first)*(fast ? 3 : 2)));
+        int start = Math.min(books.size(),backwards ? first : end);
         for (int i=0; i<limit; i++) {
-            int index = backwards ? first-1-i : end+i;
-            if (index < 0 || index >= books.size()) break;
-            String url = urlOf(books.get(index));
+            int index = backwards ? start-1-i : start+i;
+            if (index < 0 || index >= books.size()+reserve.size()) break;
+            Book book = index < books.size() ? books.get(index) : reserve.get(index-books.size());
+            String url = urlOf(book);
             if (url.startsWith("https://")) ahead.add(url);
         }
         for (Load load : new ArrayList<>(pending.values())) {
-            if (load.targets.isEmpty() && !ahead.contains(load.url)) cancel(load);
+            if (load.targets.isEmpty() && !ahead.contains(load.url)) {
+                if (books.isEmpty() && reserve.isEmpty()) cancel(load);
+                else retire(load);
+            }
         }
         for (String url : ahead) if (memory.get(url) == null) enqueue(url,null);
         dispatch();
@@ -157,13 +192,14 @@ final class Covers {
 
     private void enqueue(String url,FrameLayout frame) {
         Long failed = failedAt.get(url);
+        if (failed == null && frame == null) failed = failedPrefetch.get(url);
         if (failed != null && SystemClock.elapsedRealtime()-failed < 5000) return;
         Load load = pending.get(url);
         if (load == null) {
             load = new Load(url);
             pending.put(url,load);
             Load job = load;
-            load.lookup = disk.submit(() -> lookup(job));
+            load.lookup = (frame == null ? disk : visibleDisk).submit(() -> lookup(job));
         }
         if (frame != null && load.targets.add(frame) && load.file != null) dispatch();
     }
@@ -189,7 +225,7 @@ final class Covers {
         if (cached == null) {
             try (InputStream in = assets.open("covers/"+key+".webp")) {
                 cached = BitmapFactory.decodeStream(in);
-            } catch (IOException absent) { /* Only the initial book lists ship with artwork. */ }
+            } catch (IOException absent) { /* Online-only books have no bundled artwork. */ }
         }
         Bitmap result = cached;
         main.post(() -> {
@@ -200,21 +236,48 @@ final class Covers {
         });
     }
 
-    // All scheduling and view changes run on the UI thread. Reserve four slots for visible covers.
+    // Give the viewport first choice. Lend up to four slots to prefetch when idle.
+    // Under pressure reclaim out-of-window requests first, then the farthest ones.
     private void dispatch() {
         if (closed) return;
-        int active = 0, speculative = 0;
+        int active = 0, speculative = 0, waiting = 0;
         for (Load load : pending.values()) {
-            if (load.call == null) continue;
+            if (load.call == null) {
+                if (!load.targets.isEmpty() && load.file != null && !load.invalid) waiting++;
+                continue;
+            }
             active++;
             if (load.targets.isEmpty()) speculative++;
         }
+        if (waiting > MAX_ACTIVE-active && speculative > 0) {
+            ArrayList<Load> candidates = new ArrayList<>();
+            for (Load load : pending.values()) {
+                if (load.call != null && load.targets.isEmpty() && !load.downloaded
+                        && !ahead.contains(load.url)) candidates.add(load);
+            }
+            ArrayList<String> order = new ArrayList<>(ahead);
+            Collections.reverse(order);
+            for (String url : order) {
+                Load load = pending.get(url);
+                if (load != null && load.call != null && load.targets.isEmpty()
+                        && !load.downloaded) candidates.add(load);
+            }
+            for (Load victim : candidates) {
+                if (waiting <= MAX_ACTIVE-active) break;
+                if (ahead.contains(victim.url) && speculative <= 2) break;
+                cancel(victim);
+                if (ahead.contains(victim.url)) enqueue(victim.url,null);
+                active--;
+                speculative--;
+            }
+        }
         for (Load load : pending.values()) {
-            if (active >= 6) return;
+            if (active >= MAX_ACTIVE) return;
             if (!load.targets.isEmpty() && start(load)) active++;
         }
+        int allowed = active == speculative ? 4 : 2;
         for (String url : ahead) {
-            if (active >= 6 || speculative >= 2) return;
+            if (active >= MAX_ACTIVE || speculative >= allowed) return;
             Load load = pending.get(url);
             if (load != null && load.targets.isEmpty() && start(load)) {
                 active++;
@@ -224,12 +287,13 @@ final class Covers {
     }
 
     private boolean start(Load load) {
-        if (load.file == null || load.call != null) return false;
+        if (load.file == null || load.call != null || load.invalid) return false;
         try {
             Request request = new Request.Builder().url(load.url).header("User-Agent",Catalog275.UA).build();
             load.call = http.newCall(request);
         } catch (IllegalArgumentException invalid) {
-            main.post(() -> finish(load,null));
+            load.invalid = true;
+            main.post(() -> { finish(load,null); dispatch(); });
             return false;
         }
         network.execute(() -> {
@@ -246,12 +310,17 @@ final class Covers {
         if (pending.get(load.url) != load) return;
         pending.remove(load.url);
         if (bitmap == null) {
+            // Avoid retrying a failed speculative image on every scroll frame.
+            // A visible row gets a fresh attempt even after a failed prefetch.
             if (!load.targets.isEmpty()) failedAt.put(load.url,SystemClock.elapsedRealtime());
+            else failedPrefetch.put(load.url,SystemClock.elapsedRealtime());
             return;
         }
+        failedAt.remove(load.url);
+        failedPrefetch.remove(load.url);
         memory.put(load.url,bitmap);
         for (FrameLayout view : load.targets) if (load.url.equals(view.getTag())) set(view,bitmap);
-        if (load.call != null && ++writes % 12 == 0) maintenance.execute(this::trim);
+        if (load.call != null) maintenance.execute(() -> store(load.file,bitmap));
     }
 
     private static void set(FrameLayout view,Bitmap b) {
@@ -275,12 +344,25 @@ final class Covers {
                 }
             }
             if (load.call.isCanceled()) return null;
-            Bitmap bitmap = decode(tmp);
-            if (bitmap != null && !load.call.isCanceled()) tmp.renameTo(load.file);
-            return bitmap;
+            load.downloaded = true;
+            return decode(tmp);
         } catch (IOException | RuntimeException ignored) { return null; }
         finally { if (tmp != null) tmp.delete(); }
     }
+    // Encode only after the image has been handed to the UI. Keep old .img files readable.
+    private void store(File file, Bitmap bitmap) {
+        File part = null;
+        try {
+            part = File.createTempFile("thumb",".part",dir);
+            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(part))) {
+                if (!bitmap.compress(Bitmap.CompressFormat.WEBP,82,out)) return;
+            }
+            if (part.renameTo(file) && ++writes % 24 == 0) trim();
+        } catch (IOException | RuntimeException ignored) {
+            // Disk full or cache purged. The in-memory copy is still usable.
+        } finally { if (part != null) part.delete(); }
+    }
+
     private static Bitmap decode(File file) {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds=true;
@@ -288,20 +370,25 @@ final class Covers {
         int edge=Math.max(opts.outWidth,opts.outHeight);
         if(edge<1 || edge>12000) return null;
         opts.inSampleSize=1;
-        while(edge / opts.inSampleSize > 512) opts.inSampleSize*=2;
+        while(edge / opts.inSampleSize >= 2*EDGE) opts.inSampleSize*=2;
         opts.inJustDecodeBounds=false;
-        return BitmapFactory.decodeFile(file.getPath(),opts);
+        Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(),opts);
+        if (bitmap == null) return null;
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        int side = Math.max(width,height);
+        if (side <= EDGE) return bitmap;
+        return Bitmap.createScaledBitmap(bitmap,Math.max(1,width*EDGE/side),Math.max(1,height*EDGE/side),true);
     }
     private void trim() {
         File[] files=dir.listFiles((d,n)->n.endsWith(".img"));
         if(files==null) return;
         long size=0;
         for(File f:files) size+=f.length();
-        if(size<40L*1024*1024) return;
+        if(size<=DISK_LIMIT) return;
         Arrays.sort(files,Comparator.comparingLong(File::lastModified));
         for(File f:files) {
-            if(size<32L*1024*1024) break;
-            size-=f.length(); f.delete();
+            if(size<=DISK_LIMIT*7/8) break;
+            long length=f.length(); if (f.delete()) size-=length;
         }
     }
     void close() {
@@ -309,9 +396,10 @@ final class Covers {
         for (Load load : new ArrayList<>(pending.values())) cancel(load);
         ahead.clear();
         main.removeCallbacksAndMessages(null);
+        visibleDisk.shutdownNow();
         disk.shutdownNow();
         network.shutdownNow();
-        maintenance.shutdownNow();
+        maintenance.shutdown();
         memory.evictAll();
     }
 }
