@@ -1,0 +1,28 @@
+name: Catalog coverage
+on:
+  push:
+    branches: [ catalog-page-check ]
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          python3 - <<'PY'
+          import json,time,re,urllib.request,urllib.parse
+          site='https://m.i275.com'
+          def get(path):
+              req=urllib.request.Request(site+path,headers={'User-Agent':'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36','Referer':site+'/'})
+              return urllib.request.urlopen(req,timeout=15).read(8000000).decode()
+          stories='评书|评话|讲古|单田芳|田连元|袁阔成|刘兰芳|王玥波|连丽如|张少佐'
+          for group in ['play','extract','评书']:
+              path='/tingyou-app/rank?type='+group+'&limit=1000' if group!='评书' else '/tingyou-app/search?keyword='+urllib.parse.quote(group)+'&page=1&client=h5'
+              d=json.loads(get(path))['data']
+              rows=d['items']
+              print(group,list(d),len(rows),d.get('has_more'),d.get('total'),list(rows[0]))
+              print('usable',sum(bool(x.get('extracted') and x.get('album_id')) for x in rows),'story rows',sum(bool(re.search(stories,str(x))) for x in rows))
+              print('sample',[(x.get('title','')[:12],x.get('extracted'),x.get('album_id')) for x in rows[:4]])
+              time.sleep(4)
+          PY
