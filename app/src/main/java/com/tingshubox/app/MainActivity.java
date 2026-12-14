@@ -406,6 +406,27 @@ public final class MainActivity extends Activity {
         if(channel==1)choices.sort((a,b)->Long.compare(metrics.get(b).plays,metrics.get(a).plays));
         addCandidates(choices);
     }
+    private int lastCoverRow;
+    private boolean backwards, coverFrameQueued;
+    private final Runnable warmCovers = () -> {
+        coverFrameQueued = false;
+        if (!started || list.getChildCount() == 0) return;
+        if (!pagedScreen() && page != Page.SHELF && page != Page.HISTORY
+                && page != Page.LATER && page != Page.DASH) return;
+        int columns = page == Page.SHELF ? cols() : 1;
+        int first = list.getFirstVisiblePosition();
+        if (first != lastCoverRow) backwards = first < lastCoverRow;
+        lastCoverRow = first;
+        covers.prefetch(books(),first*columns,(list.getLastVisiblePosition()+1)*columns,backwards);
+    };
+
+    private void resetCoverWindow() {
+        list.removeCallbacks(warmCovers);
+        coverFrameQueued = backwards = false;
+        lastCoverRow = 0;
+        covers.prefetch(java.util.Collections.emptyList(),0,0,false);
+    }
+
     private void buildUi(){
         root=col();root.setBackgroundColor(BG);
         root.setFocusableInTouchMode(true);
@@ -458,6 +479,10 @@ public final class MainActivity extends Activity {
         list.setOnItemLongClickListener((p,v,i,id)->longPress(i));
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScroll(AbsListView view,int first,int visible,int total){
+                if (started && visible > 0 && !coverFrameQueued) {
+                    coverFrameQueued = true;
+                    list.postOnAnimation(warmCovers);
+                }
                 int lead=page==Page.HOME?Math.max(PREFETCH_ROWS,pageLead(visible)):pageLead(visible);
                 if(visible>0&&first+visible>=total-lead)queuePage();
             }
@@ -562,6 +587,7 @@ public final class MainActivity extends Activity {
     private void show(Page target) {
         hideKeyboard();api.cancel();metrics.cancel();loadingStats=false;status(false,"");
         boolean restoreFeed=target==Page.HOME&&feedChannel==channel&&page!=Page.HOME&&!feed.isEmpty();
+        resetCoverWindow();
         resetPaging();list.resetThumb();page=target;
         spotlight.removeAllViews();
         addButton.setVisibility(page==Page.SHELF?View.VISIBLE:View.GONE);
@@ -1402,6 +1428,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop(){
         downloadPrefs.unregisterOnSharedPreferenceChangeListener(downloadListener);
+        resetCoverWindow();
         started=false;list.removeCallbacks(loadNearEnd);pageQueued=false;list.resetThumb();
         prefs.unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacks(ticker);
         super.onStop();

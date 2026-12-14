@@ -8,7 +8,10 @@ import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
-import java.net.*;
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
@@ -17,19 +20,46 @@ import java.util.concurrent.*;
 final class Covers {
     private final File dir;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ThreadPoolExecutor pool = (ThreadPoolExecutor) Executors.newFixedThreadPool(4);
-    private final HashMap<String,Runnable> queued = new HashMap<>();
+    private final android.content.res.AssetManager assets;
+    private final ExecutorService disk = Executors.newFixedThreadPool(2);
+    private final ExecutorService network = Executors.newFixedThreadPool(6);
+    private final ExecutorService maintenance = Executors.newSingleThreadExecutor();
+    private final OkHttpClient http;
     private final LruCache<String,Long> failedAt = new LruCache<>(128);
-    private long lastTrim;
-    private final HashMap<String,Set<FrameLayout>> pending = new HashMap<>();
-    private final LruCache<String,Bitmap> memory = new LruCache<String,Bitmap>(10*1024*1024) {
-        protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
-    };
+    private final Map<String,Load> pending = new LinkedHashMap<>();
+    private final Set<String> ahead = new LinkedHashSet<>();
+    private final LruCache<String,Bitmap> memory;
     private boolean closed;
-    Covers(Context context) {
-        dir = new File(context.getCacheDir(), "covers");
-        pool.submit(this::trim);
+    private int writes;
+
+    private static final class Load {
+        final String url;
+        final Set<FrameLayout> targets = new HashSet<>();
+        Future<?> lookup;
+        File file;
+        Call call;
+        Load(String url) { this.url = url; }
     }
+
+    Covers(Context context) {
+        this(context,new OkHttpClient.Builder()
+                .connectTimeout(5,TimeUnit.SECONDS)
+                .readTimeout(8,TimeUnit.SECONDS)
+                .callTimeout(12,TimeUnit.SECONDS)
+                .followSslRedirects(false).build());
+    }
+
+    Covers(Context context, OkHttpClient client) {
+        http = client;
+        assets = context.getAssets();
+        dir = new File(context.getCacheDir(), "covers");
+        int budget = (int)Math.min(24L*1024*1024,Runtime.getRuntime().maxMemory()/10);
+        memory = new LruCache<String,Bitmap>(budget) {
+            @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
+        };
+        maintenance.execute(this::trim);
+    }
+
     FrameLayout create(Context context, int radius, int sp) {
         FrameLayout frame = new FrameLayout(context);
         frame.setClipToOutline(true);
@@ -51,11 +81,16 @@ final class Covers {
         });
         return frame;
     }
-    void bind(FrameLayout frame, Book book) {
+    private static String urlOf(Book book) {
         String key = book.cover.trim();
         if (key.startsWith("//")) key = "https:" + key;
         else if (key.startsWith("/")) key = Catalog275.HOST + key;
         else if (key.startsWith("http://")) key = "https://" + key.substring(7);
+        return key;
+    }
+
+    void bind(FrameLayout frame, Book book) {
+        String key = urlOf(book);
         String old = (String)frame.getTag();
         if (key.equals(old) && book.id.equals(((TextView)frame.getChildAt(0)).getTag())) {
             if (frame.isAttachedToWindow()) request(frame);
@@ -76,87 +111,175 @@ final class Covers {
         if (frame.isAttachedToWindow()) request(frame);
     }
     private void unbind(FrameLayout frame) {
-        String key = (String)frame.getTag();
-        Set<FrameLayout> targets = pending.get(key);
-        if (targets == null) return;
-        targets.remove(frame);
-        Runnable task = queued.get(key);
-        if (targets.isEmpty() && task != null && pool.remove(task)) {
-            queued.remove(key);
-            pending.remove(key);
-        }
+        Load load = pending.get(frame.getTag());
+        if (load == null) return;
+        load.targets.remove(frame);
+        // ListView may detach and reattach the same view in one layout pass.
+        if (load.targets.isEmpty()) main.post(() -> {
+            if (pending.get(load.url) == load && load.targets.isEmpty() && !ahead.contains(load.url)) {
+                cancel(load);
+                dispatch();
+            }
+        });
     }
+
+    private void cancel(Load load) {
+        pending.remove(load.url);
+        if (load.lookup != null) load.lookup.cancel(false);
+        if (load.call != null) load.call.cancel();
+    }
+
+    void prefetch(List<Book> books,int first,int end,boolean backwards) {
+        if (closed) return;
+        ahead.clear();
+        int limit = Math.min(10,Math.max(4,end-first+2));
+        for (int i=0; i<limit; i++) {
+            int index = backwards ? first-1-i : end+i;
+            if (index < 0 || index >= books.size()) break;
+            String url = urlOf(books.get(index));
+            if (url.startsWith("https://")) ahead.add(url);
+        }
+        for (Load load : new ArrayList<>(pending.values())) {
+            if (load.targets.isEmpty() && !ahead.contains(load.url)) cancel(load);
+        }
+        for (String url : ahead) if (memory.get(url) == null) enqueue(url,null);
+        dispatch();
+    }
+
     private void request(FrameLayout frame) {
         String url = (String)frame.getTag();
         if (closed || url == null || !url.startsWith("https://")) return;
         if (frame.getChildAt(0).getVisibility() == View.INVISIBLE) return;
         Bitmap cached = memory.get(url);
-        if (cached != null) {
-            set(frame,cached);
-            return;
-        }
-        Long failure = failedAt.get(url);
-        if (failure != null && SystemClock.elapsedRealtime() - failure < 30_000) return;
-        Set<FrameLayout> targets = pending.get(url);
-        if (targets != null) {
-            targets.add(frame);
-            return;
-        }
-        targets = new HashSet<>();
-        targets.add(frame);
-        pending.put(url,targets);
-        Runnable task = () -> {
-            Bitmap bitmap = read(url);
-            main.post(() -> {
-                queued.remove(url);
-                Set<FrameLayout> views = pending.remove(url);
-                if (closed || views == null) return;
-                if (bitmap == null) {
-                    failedAt.put(url,SystemClock.elapsedRealtime());
-                    return;
-                }
-                memory.put(url,bitmap);
-                for (FrameLayout v : views) if (url.equals(v.getTag())) set(v,bitmap);
-            });
-        };
-        queued.put(url,task);
-        pool.execute(task);
+        if (cached != null) set(frame,cached);
+        else enqueue(url,frame);
     }
-    private static void set(FrameLayout view, Bitmap b) {
+
+    private void enqueue(String url,FrameLayout frame) {
+        Long failed = failedAt.get(url);
+        if (failed != null && SystemClock.elapsedRealtime()-failed < 5000) return;
+        Load load = pending.get(url);
+        if (load == null) {
+            load = new Load(url);
+            pending.put(url,load);
+            Load job = load;
+            load.lookup = disk.submit(() -> lookup(job));
+        }
+        if (frame != null && load.targets.add(frame) && load.file != null) dispatch();
+    }
+
+    // Retain the on-disk filename used by older versions.
+    static String cacheKey(String url) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new java.math.BigInteger(1,hash).toString(16);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    private void lookup(Load load) {
+        String key = cacheKey(load.url);
+        File file = new File(dir,key+".img");
+        Bitmap cached = null;
+        if (file.isFile()) {
+            cached = decode(file);
+            if (cached != null) file.setLastModified(System.currentTimeMillis());
+        }
+        if (cached == null) {
+            try (InputStream in = assets.open("covers/"+key+".webp")) {
+                cached = BitmapFactory.decodeStream(in);
+            } catch (IOException absent) { /* Only the initial book lists ship with artwork. */ }
+        }
+        Bitmap result = cached;
+        main.post(() -> {
+            if (pending.get(load.url) != load) return;
+            if (result != null) finish(load,result);
+            else load.file = file;
+            dispatch();
+        });
+    }
+
+    // All scheduling and view changes run on the UI thread. Reserve four slots for visible covers.
+    private void dispatch() {
+        if (closed) return;
+        int active = 0, speculative = 0;
+        for (Load load : pending.values()) {
+            if (load.call == null) continue;
+            active++;
+            if (load.targets.isEmpty()) speculative++;
+        }
+        for (Load load : pending.values()) {
+            if (active >= 6) return;
+            if (!load.targets.isEmpty() && start(load)) active++;
+        }
+        for (String url : ahead) {
+            if (active >= 6 || speculative >= 2) return;
+            Load load = pending.get(url);
+            if (load != null && load.targets.isEmpty() && start(load)) {
+                active++;
+                speculative++;
+            }
+        }
+    }
+
+    private boolean start(Load load) {
+        if (load.file == null || load.call != null) return false;
+        try {
+            Request request = new Request.Builder().url(load.url).header("User-Agent",Catalog275.UA).build();
+            load.call = http.newCall(request);
+        } catch (IllegalArgumentException invalid) {
+            main.post(() -> finish(load,null));
+            return false;
+        }
+        network.execute(() -> {
+            Bitmap result = download(load);
+            main.post(() -> {
+                finish(load,result);
+                dispatch();
+            });
+        });
+        return true;
+    }
+
+    private void finish(Load load,Bitmap bitmap) {
+        if (pending.get(load.url) != load) return;
+        pending.remove(load.url);
+        if (bitmap == null) {
+            if (!load.targets.isEmpty()) failedAt.put(load.url,SystemClock.elapsedRealtime());
+            return;
+        }
+        memory.put(load.url,bitmap);
+        for (FrameLayout view : load.targets) if (load.url.equals(view.getTag())) set(view,bitmap);
+        if (load.call != null && ++writes % 12 == 0) maintenance.execute(this::trim);
+    }
+
+    private static void set(FrameLayout view,Bitmap b) {
         view.getChildAt(0).setVisibility(b == null ? View.VISIBLE : View.INVISIBLE);
         ((ImageView)view.getChildAt(1)).setImageBitmap(b);
     }
-    private Bitmap read(String key) {
-        HttpURLConnection conn = null;
+
+    private Bitmap download(Load load) {
         File tmp = null;
-        try {
+        try (Response response = load.call.execute()) {
+            if (!response.isSuccessful() || response.body() == null) return null;
             dir.mkdirs();
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.getBytes("UTF-8"));
-            File f = new File(dir,new java.math.BigInteger(1,hash).toString(16)+".img");
-            if (f.isFile()) {
-                Bitmap cached = decode(f);
-                if (cached != null) { f.setLastModified(System.currentTimeMillis()); return cached; }
-                f.delete();
-            }
-            conn=(HttpURLConnection)new URL(key).openConnection();
-            conn.setRequestProperty("User-Agent",Catalog275.UA);
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(8000);
-            if (conn.getResponseCode()!=200) return null;
-            tmp=File.createTempFile("pic",".part",dir);
-            try(InputStream in=conn.getInputStream(); OutputStream out=new FileOutputStream(tmp)){
-                byte[] buf=new byte[16384];
-                int total=0;
-                for(int n;(n=in.read(buf))!=-1;) {
-                    if ((total+=n)>5*1024*1024 || Thread.currentThread().isInterrupted()) return null;
-                    out.write(buf,0,n);
+            tmp = File.createTempFile("pic",".part",dir);
+            try (InputStream in = response.body().byteStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buffer = new byte[16384];
+                int total = 0;
+                for (int n; (n = in.read(buffer)) != -1;) {
+                    total += n;
+                    if (total > 5*1024*1024 || load.call.isCanceled()) return null;
+                    out.write(buffer,0,n);
                 }
             }
-            Bitmap b=decode(tmp);
-            if (b!=null && tmp.renameTo(f)) trim();
-            return b;
-        } catch(Exception ignored) { return null; }
-        finally { if (tmp!=null) tmp.delete(); if (conn!=null) conn.disconnect(); }
+            if (load.call.isCanceled()) return null;
+            Bitmap bitmap = decode(tmp);
+            if (bitmap != null && !load.call.isCanceled()) tmp.renameTo(load.file);
+            return bitmap;
+        } catch (IOException | RuntimeException ignored) { return null; }
+        finally { if (tmp != null) tmp.delete(); }
     }
     private static Bitmap decode(File file) {
         BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -169,10 +292,7 @@ final class Covers {
         opts.inJustDecodeBounds=false;
         return BitmapFactory.decodeFile(file.getPath(),opts);
     }
-    private synchronized void trim() {
-        long now = SystemClock.elapsedRealtime();
-        if (lastTrim != 0 && now - lastTrim < 10_000) return;
-        lastTrim = now;
+    private void trim() {
         File[] files=dir.listFiles((d,n)->n.endsWith(".img"));
         if(files==null) return;
         long size=0;
@@ -184,5 +304,14 @@ final class Covers {
             size-=f.length(); f.delete();
         }
     }
-    void close() { closed=true; pending.clear(); queued.clear(); pool.shutdownNow(); memory.evictAll(); }
+    void close() {
+        closed = true;
+        for (Load load : new ArrayList<>(pending.values())) cancel(load);
+        ahead.clear();
+        main.removeCallbacksAndMessages(null);
+        disk.shutdownNow();
+        network.shutdownNow();
+        maintenance.shutdownNow();
+        memory.evictAll();
+    }
 }
