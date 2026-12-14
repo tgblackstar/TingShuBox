@@ -138,6 +138,7 @@ public final class MainActivity extends Activity {
         downloadPrefs=AudioDownloads.prefs(this);
         restoreLocalFiles();
         refreshDownloads();
+        prepareSelection();
         buildUi();
         show(Page.HOME);
         bound=bindService(new Intent(this,PlaybackService.class),connection,Context.BIND_AUTO_CREATE);
@@ -174,13 +175,154 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean rankedHome() {
+        return page == Page.HOME && (channel == 0 || channel == 1);
+    }
+
+    private static final int PREFETCH_ROWS = 40;
+    private static final int MAX_SKIPPED_PAGES = 8;
+    private final Map<Boolean,List<Book>> expandedLists = new java.util.HashMap<>();
+    private final Map<Boolean,Long> expandedTimes = new java.util.HashMap<>();
+    private String pagingError = "";
+    private boolean feedMoved;
+
+    private static List<Book> readSelection(android.content.res.AssetManager assets) {
+        try (InputStream input = assets.open("selection.json");
+             java.util.Scanner reader = new java.util.Scanner(input,"UTF-8")) {
+            return Catalog275.parseBooks(new JSONObject(reader.useDelimiter("\\A").next()),true).books;
+        } catch (Exception ignored) {
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    private void prepareSelection() {
+        android.content.res.AssetManager assets = getAssets();
+        fileTasks.execute(() -> {
+            List<Book> choices = readSelection(assets);
+            handler.post(() -> {
+                if (isDestroyed()) return;
+                if (selection == null) selection = choices;
+                if (rankedHome()) queuePage();
+            });
+        });
+    }
+
+    private void refreshRankedHome(boolean force) {
+        if (!force && rankExpanded) return;
+        long age = SystemClock.elapsedRealtime() - expandedTimes.getOrDefault(popular,0L);
+        if (!force && expandedLists.containsKey(popular) && age < 900_000L) {
+            acceptRank(expandedLists.get(popular),false);
+            return;
+        }
+        fetching = true;
+        api.expandedRank(popular,new Api275.Callback<Catalog275.Results>() {
+            public void onSuccess(Catalog275.Results result) {
+                expandedLists.put(popular,result.books);
+                expandedTimes.put(popular,SystemClock.elapsedRealtime());
+                acceptRank(result.books,true);
+            }
+            public void onError(String message) {
+                fetching = false;
+                rankExpanded = true;
+                queuePage();
+            }
+        });
+    }
+
+    private void acceptRank(List<Book> rows,boolean save) {
+        fetching = false;
+        int size = Math.min(popular ? 10 : 20,rows.size());
+        home.clear();
+        home.addAll(rows.subList(0,size));
+        if (save) {
+            String key = popular ? "popular" : "picks";
+            prefs.edit().putString(key,Listening.encode(home))
+                    .putLong("sync_"+key,System.currentTimeMillis()).apply();
+        }
+        // Only replace the initial snapshot before the reader starts moving.
+        if (!feedMoved && list.getFirstVisiblePosition() == 0 && !list.canScrollVertically(-1)) {
+            populate();
+            homeHeader();
+            adapter.notifyDataSetChanged();
+        }
+        rankExpanded = true;
+        // A late response may promote unseen books, never move rows already on screen.
+        List<Book> waiting = new ArrayList<>(reserve);
+        reserve.clear();
+        addCandidates(rows);
+        addCandidates(waiting);
+        queuePage();
+    }
+
+    private void advanceRankedHome() {
+        if (feed.size() > 0 && list.getChildCount() == 0) return;
+        int remaining = Math.max(0,feed.size()-1-list.getLastVisiblePosition());
+        int threshold = Math.max(12,2*list.getChildCount());
+        if (list.canScrollVertically(-1) || list.getFirstVisiblePosition() > 0) feedMoved = true;
+        boolean needsRows = remaining <= threshold && (feedMoved || remaining <= 2);
+        if (!extrasRead && selection != null && remaining + reserve.size() <= PREFETCH_ROWS) {
+            useSelection();
+        }
+        if (needsRows && !reserve.isEmpty()) {
+            showPagingHint("");
+            feedMoved = true;
+            appendBatch();
+            return;
+        }
+        if (rankExpanded && extrasRead && !fetching && !pausedPaging && onlinePage > 0
+                && remaining + reserve.size() <= PREFETCH_ROWS) {
+            fetchMoreRanked();
+        }
+        if (remaining <= 2 && reserve.isEmpty() && extrasRead && rankExpanded) {
+            if (pausedPaging) {
+                showPagingHint(pagingError+"，点此继续加载");
+                hint.setOnClickListener(v -> { pausedPaging=false; emptyPages=0; queuePage(); });
+            } else if (onlinePage == 0) showPagingHint("已显示全部可用书目");
+            else if (fetching) showPagingHint("正在加载更多书目…");
+        } else if (status.getVisibility() == View.VISIBLE) showPagingHint("");
+    }
+
+    private void showPagingHint(String text) {
+        if (TextUtils.equals(hint.getText(),text)) return;
+        hint.setOnClickListener(null);
+        hint.setText(text);
+        status.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
+    }
+
+    private void fetchMoreRanked() {
+        int request = onlinePage;
+        fetching = true;
+        api.search("小说",request,new Api275.Callback<Catalog275.Results>() {
+            public void onSuccess(Catalog275.Results result) {
+                fetching = false;
+                onlinePage = result.more ? request+1 : 0;
+                int before = reserve.size();
+                addCandidates(result.books);
+                emptyPages = reserve.size() > before ? 0 : emptyPages+1;
+                if (result.more && emptyPages >= MAX_SKIPPED_PAGES) {
+                    pausedPaging = true;
+                    pagingError = "连续多页无新增";
+                }
+                queuePage();
+            }
+            public void onError(String error) {
+                fetching = false;
+                pausedPaging = true;
+                pagingError = error;
+                queuePage();
+            }
+        });
+    }
+
     private boolean pageQueued,pausedPaging,started;
     private int emptyPages,feedChannel=-1,onlinePage;
     private boolean rankExpanded,extrasRead;
     private final ArrayList<Book> reserve=new ArrayList<>();
     private final Runnable loadNearEnd=()->{
         pageQueued=false;
-        if(!started||fetching||pausedPaging||!pagedScreen())return;
+        if(!started||!pagedScreen())return;
+        if(rankedHome()){advanceRankedHome();return;}
+        if(fetching||pausedPaging)return;
         int count=adapter.getCount();
         if(count>0&&(list.getChildCount()==0||list.getLastVisiblePosition()<count-3))return;
         if(page==Page.HOME)appendHome();
@@ -189,7 +331,8 @@ public final class MainActivity extends Activity {
     };
     private boolean pagedScreen(){return page==Page.HOME||page==Page.BROWSE||page==Page.SEARCH;}
     private void queuePage(){
-        if(pageQueued||!started||fetching||pausedPaging||!pagedScreen())return;
+        if(pageQueued||!started||!pagedScreen())return;
+        if(!rankedHome() && (fetching||pausedPaging))return;
         pageQueued=true;
         list.postOnAnimation(loadNearEnd);
     }
@@ -206,6 +349,7 @@ public final class MainActivity extends Activity {
         if(adapter.getCount()>0)message("暂时无法加载，继续上滑重试");
     }
     private void resetFeed(){
+        feedMoved=false;
         feedChannel=channel;reserve.clear();rankExpanded=channel==4;extrasRead=channel==4;onlinePage=1;
         emptyPages=0;pausedPaging=false;
     }
@@ -228,15 +372,15 @@ public final class MainActivity extends Activity {
             if(before==0)homeHeader();
             adapter.notifyDataSetChanged();
         }
-        appended(before,feed.size());
+        if(rankedHome())queuePage();
+        else appended(before,feed.size());
     }
     private void useSelection(){
         extrasRead=true;
-        try(InputStream in=getAssets().open("selection.json");java.util.Scanner reader=new java.util.Scanner(in,"UTF-8")){
-            List<Book> choices=Catalog275.parseBooks(new JSONObject(reader.useDelimiter("\\A").next()),true).books;
-            if(channel==1)choices.sort((a,b)->Long.compare(metrics.get(b).plays,metrics.get(a).plays));
-            addCandidates(choices);
-        }catch(Exception ignored){}
+        if(selection==null)selection=readSelection(getAssets());
+        List<Book> choices=new ArrayList<>(selection);
+        if(channel==1)choices.sort((a,b)->Long.compare(metrics.get(b).plays,metrics.get(a).plays));
+        addCandidates(choices);
     }
     private void appendHome(){
         if(!reserve.isEmpty()){appendBatch();return;}
@@ -318,10 +462,12 @@ public final class MainActivity extends Activity {
         list.setOnItemLongClickListener((p,v,i,id)->longPress(i));
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScroll(AbsListView view,int first,int visible,int total){
-                if(visible>0&&first+visible>=total-2)queuePage();
+                int lead=rankedHome()?Math.max(PREFETCH_ROWS,2*visible):2;
+                if(visible>0&&first+visible>=total-lead)queuePage();
             }
             public void onScrollStateChanged(AbsListView view,int state){
                 list.moving(state!=SCROLL_STATE_IDLE);
+                if(rankedHome() && state!=SCROLL_STATE_IDLE)feedMoved=true;
                 if(state==SCROLL_STATE_TOUCH_SCROLL&&pausedPaging){pausedPaging=false;emptyPages=0;}
                 queuePage();
                 if(state==SCROLL_STATE_IDLE && page==Page.BROWSE && !fetching && !loadingStats)
@@ -454,7 +600,10 @@ public final class MainActivity extends Activity {
                 top.addView(icon(Glyph.CHATS,"使用说明",this::about),size(44,44));
                 top.addView(icon(Glyph.SHARE,"分享",()->share("听书盒子 https://github.com/tgblackstar/TingShuBox")),size(40,44));
                 popular=channel==1;
-                if(restoreFeed)homeHeader();
+                if(restoreFeed){
+                    homeHeader();
+                    if(rankedHome())refreshRankedHome(false);
+                }
                 else{readHome();populate();homeHeader();refreshHome(false);}
                 break;
             case DASH:
@@ -559,13 +708,7 @@ public final class MainActivity extends Activity {
         directory.post(()->{if(page==Page.TOPICS)directory.scrollTo(0,topicScroll);});
     }
     private List<Book> localSelection(){
-        if(selection==null){
-            selection=new ArrayList<>();
-            try(InputStream in=getAssets().open("selection.json");
-                java.util.Scanner s=new java.util.Scanner(in,"UTF-8")){
-                selection.addAll(Catalog275.parseBooks(new JSONObject(s.useDelimiter("\\A").next()),true).books);
-            }catch(Exception ignored){}
-        }
+        if(selection==null)selection=readSelection(getAssets());
         List<Book> available=new ArrayList<>(shelf);
         available.addAll(Listening.read(prefs,Listening.KEY));
         available.addAll(home);available.addAll(searchResults);available.addAll(selection);
@@ -765,6 +908,7 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
     }
     private void refreshHome(boolean force){
+        if(rankedHome()){refreshRankedHome(force);return;}
         String key=popular?"popular":"picks";
         if(!force && !home.isEmpty() && System.currentTimeMillis()-prefs.getLong("sync_"+key,0)<900000)return;
         status(true,"");

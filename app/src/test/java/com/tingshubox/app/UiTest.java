@@ -109,6 +109,42 @@ public class UiTest {
         click("订阅");layout();assertEquals(1,list.getCount());assertEquals(3,((ViewGroup)list.getChildAt(0)).getChildCount());
     }
  }
+ @Test public void rankedListsCanAppendWhileNetworkIsBusy() throws Exception {
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        ListView list=(ListView)f("list");
+        Runnable advance=(Runnable)f("loadNearEnd");
+        Method useSelection=MainActivity.class.getDeclaredMethod("useSelection");
+        useSelection.setAccessible(true);
+        Method acceptRank=MainActivity.class.getDeclaredMethod("acceptRank",List.class,boolean.class);
+        acceptRank.setAccessible(true);
+        for(String channel:List.of("热门","最新")){
+            click(channel);layout();
+            ((Api275)f("api")).cancel();
+            Field fetching=MainActivity.class.getDeclaredField("fetching");
+            fetching.setAccessible(true);
+            fetching.setBoolean(a,true);
+            useSelection.invoke(a);
+            int count=list.getCount();
+            list.setSelection(Math.max(1,count-10));layout();
+            int first=list.getFirstVisiblePosition();
+            assertTrue(list.getLastVisiblePosition()<count-3);
+            String anchor=((Book)list.getItemAtPosition(first)).id;
+            advance.run();layout();
+            assertEquals(count+20,list.getCount());
+            assertEquals(first,list.getFirstVisiblePosition());
+            Book extra=new Book("album:99000001","返回较晚的榜单","","","",100);
+            acceptRank.invoke(a,List.of(extra,extra,(Book)list.getItemAtPosition(first)),false);
+            layout();
+            assertEquals(count+20,list.getCount());
+            assertEquals(anchor,((Book)list.getItemAtPosition(first)).id);
+            Set<String> ids=new HashSet<>();
+            for(int i=0;i<list.getCount();i++)assertTrue(ids.add(((Book)list.getItemAtPosition(i)).id));
+            for(Object row:(List<?>)f("reserve"))assertTrue(ids.add(((Book)row).id));
+            assertTrue(ids.contains(extra.id));
+        }
+    }
+ }
  @Test public void continuousFeed()throws Exception{
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();
