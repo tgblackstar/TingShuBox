@@ -33,7 +33,7 @@ jobs:
           gradle-version: '8.9'
       - name: Supplement the offline storytelling catalog
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 5
         run: python3 app/prepare_stories.py
       - name: Prepare compact artwork for the bundled lists
         continue-on-error: true

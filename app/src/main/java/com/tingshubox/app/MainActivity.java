@@ -181,7 +181,7 @@ public final class MainActivity extends Activity {
     private String pagingError = "";
     private boolean feedMoved;
     private final StoryPager storyPager = new StoryPager();
-    private long storyResumeAt;
+    private long storyResumeAt, storyPrefetchAt;
     private final Runnable resumeStories = this::queuePage;
 
     private static List<Book> readSelection(android.content.res.AssetManager assets) {
@@ -281,10 +281,11 @@ public final class MainActivity extends Activity {
         }
         // The local selection already contains many stories. Wait for it before
         // spending a search request, and only fill the actual scrolling window.
-        int onlineLead = channel == 4 ? Math.max(24,threshold) : PREFETCH_ROWS;
+        int onlineLead = channel == 4 ? Math.max(40,threshold) : PREFETCH_ROWS;
         if (rankExpanded && extrasRead && !fetching && !pausedPaging && onlinePage > 0
                 && remaining + reserve.size() <= onlineLead) {
-            long delay=storyResumeAt-SystemClock.uptimeMillis();
+            long ready=remaining+reserve.size()>=16 ? Math.max(storyResumeAt,storyPrefetchAt) : storyResumeAt;
+            long delay=ready-SystemClock.uptimeMillis();
             if(channel==4 && delay>0){
                 list.removeCallbacks(resumeStories);
                 list.postDelayed(resumeStories,delay);
@@ -318,6 +319,10 @@ public final class MainActivity extends Activity {
                 }else onlinePage = result.more ? request+1 : 0;
                 int before = reserve.size();
                 addCandidates(result.books);
+                if(channel==4){
+                    int remaining=feed.size()-1-list.getLastVisiblePosition()+reserve.size();
+                    if(remaining>=16)storyPrefetchAt=SystemClock.uptimeMillis()+13000;
+                }
                 appended(before,reserve.size());
             }
             public void onError(String error) {
@@ -370,7 +375,7 @@ public final class MainActivity extends Activity {
         list.postOnAnimation(loadNearEnd);
     }
     private void resetPaging(){
-        list.removeCallbacks(resumeStories);storyResumeAt=0;
+        list.removeCallbacks(resumeStories);storyResumeAt=storyPrefetchAt=0;
         list.removeCallbacks(loadNearEnd);pageQueued=false;emptyPages=0;pausedPaging=false;
         pagingError="";
     }
@@ -381,7 +386,7 @@ public final class MainActivity extends Activity {
         if(page==Page.HOME && channel==4 && more && emptyPages>=3){
             // Seeded and cached pages may contain no new rows. Yield rather than
             // declaring the entire channel exhausted or spinning through the cache.
-            storyResumeAt=SystemClock.uptimeMillis()+2500;
+            storyResumeAt=Math.max(storyResumeAt,SystemClock.uptimeMillis()+2500);
             emptyPages=0;
         }else if(more && emptyPages>=MAX_SKIPPED_PAGES){
             pausedPaging=true;
