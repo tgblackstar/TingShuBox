@@ -266,6 +266,42 @@ public class UiTest {
         assertEquals("岳飞传",((Book)list.getItemAtPosition(1)).title);
     }
  }
+ @Test public void storyBufferContinuesWithoutAnotherGestureAndSurvivesTabSwitch() throws Exception {
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        WaitingApi api=waitForNetwork();
+        prefs.edit().putString("picks",Listening.encode(List.of(b))).apply();
+        ArrayList<Book> books=new ArrayList<>();
+        for(int i=0;i<36;i++)books.add(new Book("album:"+(2000+i),"评书第"+i+"册","甲","","",50));
+        setField("selection",books);
+        click("评书");layout();
+        Runnable advance=(Runnable)f("loadNearEnd");
+        ListView list=(ListView)f("list");
+        advance.run();
+        assertEquals("评书",api.query);
+        Catalog275.Results repeats=new Catalog275.Results();
+        repeats.books.add(books.get(0));repeats.more=true;
+        api.pending.onSuccess(repeats);
+        advance.run();
+        assertEquals("刘兰芳",api.query);
+        list.setSelection(18);layout();advance.run();layout();
+        assertEquals(36,list.getCount());
+        list.setSelection(35);layout();
+        Catalog275.Results fresh=new Catalog275.Results();
+        fresh.books.add(new Book("album:999001","岳飞传","刘兰芳","","",100));
+        api.pending.onSuccess(fresh);
+        advance.run();layout();
+        assertEquals(37,list.getCount());
+        click("推荐");layout();click("评书");layout();
+        advance.run();
+        assertNotEquals("评书",api.query);
+        assertNotEquals("刘兰芳",api.query);
+        List<Book> combined=new ArrayList<>();
+        for(Object row:(List<?>)f("feed"))combined.add((Book)row);
+        for(Object row:(List<?>)f("reserve"))combined.add((Book)row);
+        assertTrue(combined.stream().anyMatch(x->x.id.equals("album:999001")));
+    }
+ }
  @Test public void continuousFeed()throws Exception{
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();

@@ -174,7 +174,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static final int PREFETCH_ROWS = 40;
+    private static final int PREFETCH_ROWS = 40, STORY_LEAD = 80;
     private static final int MAX_SKIPPED_PAGES = 8;
     private final Map<Boolean,List<Book>> expandedLists = new java.util.HashMap<>();
     private final Map<Boolean,Long> expandedTimes = new java.util.HashMap<>();
@@ -182,6 +182,37 @@ public final class MainActivity extends Activity {
     private boolean feedMoved;
     private final StoryPager storyPager = new StoryPager();
     private long storyResumeAt, storyPrefetchAt;
+    private static final String STORY_BOOKS="story_books_v2", STORY_STATE="story_state_v2", STORY_TIME="story_time_v2";
+    private static final long STORY_TTL=24*3600_000L;
+    private final List<Book> discoveredStories=new ArrayList<>();
+    private boolean storiesReady;
+    private int storyCacheGeneration;
+    private ProgressBar storyProgress;
+
+    private void rememberStories(List<Book> rows){
+        Discovery.merge(discoveredStories,Topics.STORIES.filter(rows));
+        if(discoveredStories.size()>500)discoveredStories.subList(0,discoveredStories.size()-500).clear();
+        String state=storyPager.snapshot();
+        List<Book> copy=new ArrayList<>(discoveredStories);
+        int generation=storyCacheGeneration;
+        fileTasks.execute(()->{
+            String books=Listening.encode(copy);
+            handler.post(()->{
+                if(generation!=storyCacheGeneration)return;
+                topicPrefs.edit().putString(STORY_BOOKS,books).putString(STORY_STATE,state)
+                    .putLong(STORY_TIME,System.currentTimeMillis()).apply();
+            });
+        });
+    }
+    private void clearStories(){
+        if(page==Page.HOME && channel==4 && fetching){api.cancel();fetching=false;}
+        storyCacheGeneration++;
+        discoveredStories.clear();
+        storyPager.reset();
+        storyResumeAt=storyPrefetchAt=0;
+        if(feedChannel==4)onlinePage=storyPager.page();
+        if(page==Page.HOME && channel==4)queuePage();
+    }
     private final Runnable resumeStories = this::queuePage;
 
     private static List<Book> readSelection(android.content.res.AssetManager assets) {
@@ -195,11 +226,21 @@ public final class MainActivity extends Activity {
 
     private void prepareSelection() {
         android.content.res.AssetManager assets = getAssets();
+        int generation=storyCacheGeneration;
         fileTasks.execute(() -> {
             List<Book> choices = readSelection(assets);
+            List<Book> saved=Listening.read(topicPrefs,STORY_BOOKS);
+            long age=System.currentTimeMillis()-topicPrefs.getLong(STORY_TIME,0);
+            String state=age>=0 && age<STORY_TTL?topicPrefs.getString(STORY_STATE,null):null;
             handler.post(() -> {
                 if (isDestroyed()) return;
                 if (selection == null) selection = choices;
+                if(generation==storyCacheGeneration && !storiesReady){
+                    discoveredStories.addAll(saved);
+                    storyPager.restore(state);
+                    if(feedChannel==4)onlinePage=storyPager.page();
+                }
+                storiesReady=true;
                 if (page == Page.HOME) queuePage();
             });
         });
@@ -211,9 +252,10 @@ public final class MainActivity extends Activity {
                 api.cancel();
                 fetching = false;
                 resetPaging();
+                storiesReady=true;
                 storyPager.reset();
                 onlinePage = storyPager.page();
-                api.invalidateSearch("评书");
+                api.clearSearchCache();
                 fetchMoreHome();
             }
             return;
@@ -281,7 +323,7 @@ public final class MainActivity extends Activity {
         }
         // The local selection already contains many stories. Wait for it before
         // spending a search request, and only fill the actual scrolling window.
-        int onlineLead = channel == 4 ? Math.max(40,threshold) : PREFETCH_ROWS;
+        int onlineLead = channel == 4 ? Math.max(STORY_LEAD,threshold) : PREFETCH_ROWS;
         if (rankExpanded && extrasRead && !fetching && !pausedPaging && onlinePage > 0
                 && remaining + reserve.size() <= onlineLead) {
             long ready=remaining+reserve.size()>=16 ? Math.max(storyResumeAt,storyPrefetchAt) : storyResumeAt;
@@ -291,11 +333,13 @@ public final class MainActivity extends Activity {
                 list.postDelayed(resumeStories,delay);
             }else fetchMoreHome();
         }
+        boolean atEnd=remaining<=1 && reserve.isEmpty();
+        storyProgress.setVisibility(channel==4 && atEnd && onlinePage>0 && !pausedPaging ? View.VISIBLE:View.GONE);
         if (remaining <= 2 && reserve.isEmpty() && extrasRead && rankExpanded) {
             if (pausedPaging) {
                 showPagingHint(pagingError+"，点此继续加载");
                 hint.setOnClickListener(v -> retryPaging());
-            } else if (onlinePage == 0) showPagingHint("已显示全部可用书目");
+            } else if (onlinePage == 0) showPagingHint(channel==4?"当前书源已收录 "+feed.size()+" 部评书":"已显示全部可用书目");
 
         } else if (status.getVisibility() == View.VISIBLE) showPagingHint("");
     }
@@ -313,16 +357,17 @@ public final class MainActivity extends Activity {
         api.search(channel == 4 ? storyPager.keyword() : "小说",request,new Api275.Callback<Catalog275.Results>() {
             public void onSuccess(Catalog275.Results result) {
                 fetching = false;
-                if(channel==4){
-                    storyPager.accept(result);
-                    onlinePage=storyPager.page();
-                }else onlinePage = result.more ? request+1 : 0;
                 int before = reserve.size();
                 addCandidates(result.books);
                 if(channel==4){
-                    int remaining=feed.size()-1-list.getLastVisiblePosition()+reserve.size();
-                    if(remaining>=16)storyPrefetchAt=SystemClock.uptimeMillis()+13000;
-                }
+                    boolean added=reserve.size()>before;
+                    storyPager.accept(result,added);
+                    onlinePage=storyPager.page();
+                    rememberStories(result.books);
+                    // No extra 13-second sleep for an empty page. SearchPages
+                    // enforces the shared minimum interval and server backoff.
+                    storyPrefetchAt=added?SystemClock.uptimeMillis()+13000:0;
+                }else onlinePage = result.more ? request+1 : 0;
                 appended(before,reserve.size());
             }
             public void onError(String error) {
@@ -402,8 +447,12 @@ public final class MainActivity extends Activity {
     }
     private void resetFeed(){
         feedMoved=false;
-        if(channel==4)storyPager.reset();
-        feedChannel=channel;reserve.clear();rankExpanded=channel==4;extrasRead=false;onlinePage=1;
+        if(channel==4 && !storiesReady){
+            storyPager.reset();
+            if(selection!=null)storiesReady=true;
+        }
+        feedChannel=channel;reserve.clear();rankExpanded=channel==4;extrasRead=false;
+        onlinePage=channel==4?storyPager.page():1;
         emptyPages=0;pausedPaging=false;
     }
     private void addCandidates(List<Book> batch){
@@ -430,6 +479,18 @@ public final class MainActivity extends Activity {
     private void useSelection(){
         extrasRead=true;
         List<Book> choices=new ArrayList<>(selection);
+        if(channel==4){
+            choices.addAll(home);
+            choices.addAll(discoveredStories);
+            choices.addAll(searchResults);
+            choices.addAll(shelf);
+            for(Topics.Topic group:Topics.ALL)if(group.storytelling)
+                for(int i=0;i<group.terms.length;i++)if(topicPrefs.contains(group.key(i)))
+                    choices.addAll(Listening.read(topicPrefs,group.key(i)));
+            choices.addAll(Listening.read(topicPrefs,Topics.STORIES.key(0)));
+            choices.removeIf(b->!Discovery.onHome(b,4));
+            choices.sort((x,y)->Long.compare(metrics.get(y).plays,metrics.get(x).plays));
+        }
         if(channel==1)choices.sort((a,b)->Long.compare(metrics.get(b).plays,metrics.get(a).plays));
         addCandidates(choices);
     }
@@ -522,7 +583,7 @@ public final class MainActivity extends Activity {
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScroll(AbsListView view,int first,int visible,int total){
                 if (visible > 0) queueCoverWindow();
-                int lead=page==Page.HOME?Math.max(PREFETCH_ROWS,pageLead(visible)):pageLead(visible);
+                int lead=page==Page.HOME?Math.max(channel==4?STORY_LEAD:PREFETCH_ROWS,pageLead(visible)):pageLead(visible);
                 if(visible>0&&first+visible>=total-lead)queuePage();
             }
             public void onScrollStateChanged(AbsListView view,int state){
@@ -536,6 +597,10 @@ public final class MainActivity extends Activity {
         });
         resultArea=new FrameLayout(this);
         resultArea.addView(list,-1,-1);
+        storyProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        storyProgress.setIndeterminate(true);
+        storyProgress.setVisibility(View.GONE);
+        resultArea.addView(storyProgress,new FrameLayout.LayoutParams(-1,dp(4),Gravity.BOTTOM));
         browseEmpty=label("",14,SUB,false);
         browseEmpty.setGravity(Gravity.CENTER);browseEmpty.setMaxLines(3);
         browseEmpty.setPadding(dp(20),0,dp(20),0);
@@ -627,6 +692,7 @@ public final class MainActivity extends Activity {
         hideKeyboard();api.cancel();metrics.cancel();loadingStats=false;status(false,"");
         boolean restoreFeed=target==Page.HOME&&feedChannel==channel&&page!=Page.HOME&&!feed.isEmpty();
         resetCoverWindow();
+        storyProgress.setVisibility(View.GONE);
         resetPaging();list.resetThumb();page=target;
         spotlight.removeAllViews();
         addButton.setVisibility(page==Page.SHELF?View.VISIBLE:View.GONE);
@@ -1541,12 +1607,17 @@ public final class MainActivity extends Activity {
 
     private void populate(){
         resetFeed();feed.clear();
-        List<Book> initial=new ArrayList<>(home);
+        List<Book> initial=channel==4?new ArrayList<>():new ArrayList<>(home);
         if(channel==0||channel==3)initial.addAll(Listening.read(prefs,"popular"));
         addCandidates(initial);
         feed.addAll(reserve);
         reserve.clear();
-        if(channel==4 && selection!=null)useSelection();
+        if(channel==4 && selection!=null){
+            useSelection();
+            int n=Math.min(20,reserve.size());
+            feed.addAll(reserve.subList(0,n));
+            reserve.subList(0,n).clear();
+        }
     }
     private String genre(Book b){return Discovery.genre(b);}
     private void homeHeader(){
@@ -1703,7 +1774,7 @@ public final class MainActivity extends Activity {
             directoryLabel=setting(box,Glyph.DOWNLOAD,"默认下载路径",directoryText(),this::directoryOptions,null,false);
             setting(box,Glyph.SHARE,"导出订阅","分享订阅书单",()->share(namesOf(shelf)),null,false);
             setting(box,Glyph.INFO,"通知","播放通知权限",()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())),null,false);
-            setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();api.clearSearchCache();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
+            setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();clearStories();api.clearSearchCache();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
             setting(box,Glyph.INFO,"关于","听书盒子  "+BuildConfig.VERSION_NAME,this::about,null,false);
         }else{
             String id=selectedBook.id;

@@ -44,12 +44,33 @@ public class DiscoveryTest {
         p.reset();
         Catalog275.Results rows=new Catalog275.Results();
         rows.books.add(book(12,"评书","甲",10));rows.more=true;
-        p.accept(rows);
+        p.accept(rows,true);
         assertNotEquals("评书",p.keyword());
         int visits=0;
-        while(p.page()>0 && !p.keyword().equals("评书") && ++visits<50)p.accept(new Catalog275.Results());
+        while(p.page()>0 && !p.keyword().equals("评书") && ++visits<50)p.accept(new Catalog275.Results(),false);
         assertEquals(2,p.page());
-        p.accept(rows);
+        p.accept(rows,true);
+        assertEquals(0,p.page());
+    }
+
+    @Test public void restartKeepsNextSourceAndRetiresUnproductivePages(){
+        StoryPager p=new StoryPager();
+        p.reset();
+        Catalog275.Results result=new Catalog275.Results();
+        result.more=true;
+        result.books.add(book(12,"评书","甲",10));
+        p.accept(result,false);
+        StoryPager next=new StoryPager();
+        next.restore(p.snapshot());
+        assertEquals(p.snapshot(),next.snapshot());
+        assertEquals("刘兰芳",next.keyword());
+        while(next.page()>0 && !next.keyword().equals("评书"))next.accept(new Catalog275.Results(),false);
+        assertEquals(2,next.page());
+        result.books.clear();
+        result.books.add(book(13,"评书","乙",10));
+        next.accept(result,false);
+        assertEquals(0,next.page());
+        p.restore(next.snapshot());
         assertEquals(0,p.page());
     }
 }
