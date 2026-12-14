@@ -85,6 +85,15 @@ public class UiTest {
     assertTrue(Listening.read(prefs,Listening.KEY).isEmpty());
     assertEquals(1,Listening.read(prefs,"shelf").size());
  }
+ private void assertNovelRank(ListView list,int raw) throws Exception {
+    try (var input=a.getResources().openRawResource(raw);var scanner=new Scanner(input,"UTF-8")){
+        var data=new org.json.JSONObject(scanner.useDelimiter("\\A").next()).getJSONObject("data");
+        List<Book> expected=Topics.NOVELS.filter(Catalog275.parseBooks(data,true).books);
+        assertFalse(expected.isEmpty());
+        assertEquals(expected.size(),list.getCount());
+        for(int i=0;i<expected.size();i++)assertEquals(expected.get(i).id,((Book)list.getItemAtPosition(i)).id);
+    }
+ }
  @Test public void nav()throws Exception{
     Listening.save(prefs,b,t,9,267812,600000,true);
     try(var control=Robolectric.buildActivity(MainActivity.class)){
@@ -93,9 +102,9 @@ public class UiTest {
         assertEquals("HOME",f("page").toString());
         assertEquals("",((EditText)f("searchInput")).getText().toString());
         assertFalse(prefs.contains("last_query"));
-        assertTrue(list.getCount()>=11);
-        click("热门");layout();assertEquals(10,list.getCount());
-        click("推荐");layout();assertEquals(20,list.getCount());
+        assertNovelRank(list,R.raw.picks);
+        click("热门");layout();assertNovelRank(list,R.raw.popular);
+        click("推荐");layout();assertNovelRank(list,R.raw.picks);
         click("订阅");layout();assertEquals(1,list.getCount());
         assertNotNull(find(list,"旅行故事"));
         click("主页");layout();assertEquals(1,list.getCount());assertNotNull(find(list,"故事章节"));
@@ -145,12 +154,14 @@ public class UiTest {
         for(int i=0;i<40;i++)choices.add(new Book("album:"+(99110000+i),"单田芳评书 连载中 "+i,"","","",10));
         choices.add(new Book("album:99120000","已完结的小说","","","",50));
         choices.add(choices.get(0));
+        for(int i=0;i<55;i++)choices.add(new Book("album:"+(99210000+i),"连载中 小说 "+i,"","","",10));
         setField("selection",choices);
         for(String channel:List.of("热门","最新","推荐","连载","评书")){
+            boolean stories=channel.equals("评书");
             click(channel);layout();
             advance.run();layout();
             int count=list.getCount();
-            if(count<10){
+            if(count<=10){
                 setField("feedMoved",true);
                 advance.run();layout();
                 count=list.getCount();
@@ -163,10 +174,15 @@ public class UiTest {
             advance.run();layout();
             assertEquals(channel,count+20,list.getCount());
             assertEquals(channel,first,list.getFirstVisiblePosition());
-            Book extra=new Book("album:99000001","返回较晚的评书 连载中","","","",100);
-            if(channel.equals("评书")){
-                advance.run();
+            Book extra=new Book("album:99000001",stories?"返回较晚的评书 连载中":"返回较晚的小说 连载中","","","",100);
+            if(stories){
+                // Still plenty of material ahead, so another scroll callback must not fetch.
+                assertNull(api.query);
+                list.setSelection(list.getCount()-1);layout();
+                advance.run();layout();advance.run();
                 assertEquals("评书",api.query);
+                assertEquals(1,api.calls);
+                assertEquals(View.GONE,((View)f("status")).getVisibility());
                 Catalog275.Results result=new Catalog275.Results();
                 result.books.addAll(List.of(extra,extra,choices.get(40)));
                 api.pending.onSuccess(result);
@@ -177,6 +193,8 @@ public class UiTest {
             layout();
             assertEquals(channel,count+20,list.getCount());
             assertEquals(channel,anchor,((Book)list.getItemAtPosition(first)).id);
+            for(int i=0;i<list.getCount();i++)assertEquals(channel,stories,Topics.isStory((Book)list.getItemAtPosition(i)));
+            for(Object row:(List<?>)f("reserve"))assertEquals(channel,stories,Topics.isStory((Book)row));
             Set<String> ids=new HashSet<>();
             for(int i=0;i<list.getCount();i++)assertTrue(ids.add(((Book)list.getItemAtPosition(i)).id));
             for(Object row:(List<?>)f("reserve"))assertTrue(ids.add(((Book)row).id));
@@ -194,7 +212,9 @@ public class UiTest {
         Catalog275.Results batch=new Catalog275.Results();
         batch.more=true;
         for(int i=0;i<30;i++)batch.books.add(new Book("album:"+(997000+i),"玄幻"+i,"","","",10));
+        Book hybrid=new Book("album:554433","玄幻评书","","","",10);
         for(boolean category:new boolean[]{false,true}){
+            if(category)batch.books.add(hybrid);
             if(category){
                 click("分类");layout();click("玄幻奇幻");layout();
             }else{
@@ -250,13 +270,13 @@ public class UiTest {
         list.performItemClick(list.getChildAt(0),before,before);layout();
         a.onBackPressed();layout();
         assertEquals(initial+35,list.getCount());assertEquals(before,list.getFirstVisiblePosition());
-        click("热门");layout();assertEquals(10,list.getCount());
+        click("热门");layout();assertNovelRank(list,R.raw.popular);
     }
  }
  @Test public void categories() throws Exception {
     SharedPreferences tp=RuntimeEnvironment.getApplication().getSharedPreferences("topic_books",0);
     tp.edit().clear()
-        .putString("topic_玄幻奇幻_0",Listening.encode(List.of(b)))
+        .putString("topic_玄幻奇幻_0",Listening.encode(List.of(b,new Book("album:456","玄幻评书","","","",52))))
         .putLong("topic_玄幻奇幻_0_time",System.currentTimeMillis())
         .putInt("topic_玄幻奇幻_0_next",2)
         .putString("topic_玄幻奇幻_1",Listening.encode(List.of(b.withCount(312))))

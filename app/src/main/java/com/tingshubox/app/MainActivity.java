@@ -38,7 +38,6 @@ public final class MainActivity extends Activity {
     private List<Book> selection;
     private Topics.Topic topic;
     private int part, topicNext, topicScroll, sourceRow, sourceY;
-    private long topicCooldown;
     private String topicNote="",sourceInput="";
     private Page topicSource=Page.HOME;
     private ScrollView directory;
@@ -210,6 +209,7 @@ public final class MainActivity extends Activity {
                 fetching = false;
                 resetPaging();
                 onlinePage = 1;
+                api.invalidateSearch("评书");
                 fetchMoreHome();
             }
             return;
@@ -275,8 +275,11 @@ public final class MainActivity extends Activity {
             appendBatch();
             return;
         }
-        if (rankExpanded && (extrasRead || channel == 4) && !fetching && !pausedPaging && onlinePage > 0
-                && remaining + reserve.size() <= PREFETCH_ROWS) {
+        // The local selection already contains many stories. Wait for it before
+        // spending a search request, and only fill the actual scrolling window.
+        int onlineLead = channel == 4 ? threshold : PREFETCH_ROWS;
+        if (rankExpanded && extrasRead && !fetching && !pausedPaging && onlinePage > 0
+                && remaining + reserve.size() <= onlineLead) {
             fetchMoreHome();
         }
         if (remaining <= 2 && reserve.isEmpty() && extrasRead && rankExpanded) {
@@ -284,7 +287,7 @@ public final class MainActivity extends Activity {
                 showPagingHint(pagingError+"，点此继续加载");
                 hint.setOnClickListener(v -> retryPaging());
             } else if (onlinePage == 0) showPagingHint("已显示全部可用书目");
-            else if (fetching) showPagingHint("正在加载更多书目…");
+
         } else if (status.getVisibility() == View.VISIBLE) showPagingHint("");
     }
 
@@ -387,7 +390,7 @@ public final class MainActivity extends Activity {
         for(Book b:batch){
             if(!b.available()||!ids.add(b.id))continue;
             if(channel==3&&metrics.get(b).state(b)!=BookStats.ONGOING)continue;
-            if(channel==4&&!Topics.STORIES.accepts(b))continue;
+            if((channel==4)!=Topics.isStory(b))continue;
             reserve.add(b);
         }
         if(channel==0)reserve.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
@@ -761,7 +764,7 @@ public final class MainActivity extends Activity {
         topic=selected;part=sub;topicNext=0;topicNote="";
         allTopicBooks.clear();
         String key=topic.key(part);
-        allTopicBooks.addAll(Listening.read(topicPrefs,key));
+        allTopicBooks.addAll(topic.filter(Listening.read(topicPrefs,key)));
         boolean cached=!allTopicBooks.isEmpty();
         if(!cached || topic.all())mergeBooks(allTopicBooks,localSelection());
         if(cached)topicNext=topicPrefs.getInt(key+"_next",0);
@@ -840,7 +843,7 @@ public final class MainActivity extends Activity {
             }),size(64,42));
         }
         top.addView(new View(this),fill(1));
-        Glyph reload=icon(Glyph.REFRESH,"刷新分类",()->fetchTopic(1));
+        Glyph reload=icon(Glyph.REFRESH,"刷新分类",()->{if(!fetching){api.invalidateSearch(topic.terms[part]);fetchTopic(1);}});
         if(topic.unclassified())reload.setVisibility(View.INVISIBLE);
         top.addView(reload,size(46,48));
         header.addView(top,size(-1,52));
@@ -899,12 +902,6 @@ public final class MainActivity extends Activity {
             showPagingHint("");
         }
         int previous=topicBooks.size();
-        if(android.os.SystemClock.elapsedRealtime()<topicCooldown){
-            topicNote="书源请求频繁，请稍后刷新";
-            if(requested>1)pageFailed(topicNote);
-            updateBrowseEmpty();
-            return;
-        }
         metrics.cancel();loadingStats=false;
         String key=topic.key(part);
         fetching=true;
@@ -933,7 +930,6 @@ public final class MainActivity extends Activity {
                 appended(previous,topicBooks.size());
             }
             public void onError(String error){
-                if(error.contains("频繁"))topicCooldown=android.os.SystemClock.elapsedRealtime()+60000L;
                 if(requested>1)pageFailed(error);
                 topicNote=allTopicBooks.isEmpty()?error+"，可点右上角刷新":"";
                 finishTopic();
@@ -1535,15 +1531,13 @@ public final class MainActivity extends Activity {
             if(channel==0)feed.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
             else feed.removeIf(b->metrics.get(b).state(b)!=BookStats.ONGOING);
         }
-        if(channel==4){
-            feed.removeIf(b->!Topics.STORIES.accepts(b));
-            if(selection!=null)useSelection();
-        }
+        feed.removeIf(b->(channel==4)!=Topics.isStory(b));
+        if(channel==4 && selection!=null)useSelection();
     }
     private String genre(Book b){
+        if(Topics.isStory(b))return "评书";
         if(!b.genre.isEmpty())return b.genre;
-        if(Topics.STORIES.accepts(b))return "评书";
-        for(Topics.Topic t:Topics.ALL)for(String w:t.terms)if(b.title.contains(w))return t.label;
+        for(Topics.Topic t:Topics.ALL)if(!t.storytelling)for(String w:t.terms)if(b.title.contains(w))return t.label;
         return "未分类";
     }
     private void homeHeader(){
@@ -1700,7 +1694,7 @@ public final class MainActivity extends Activity {
             directoryLabel=setting(box,Glyph.DOWNLOAD,"默认下载路径",directoryText(),this::directoryOptions,null,false);
             setting(box,Glyph.SHARE,"导出订阅","分享订阅书单",()->share(namesOf(shelf)),null,false);
             setting(box,Glyph.INFO,"通知","播放通知权限",()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())),null,false);
-            setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
+            setting(box,Glyph.TRASH,"缓存管理","清除分类缓存，保留订阅和历史",()->new AlertDialog.Builder(this).setTitle("清除分类缓存？").setPositiveButton("清除",(a,i)->{topicPrefs.edit().clear().apply();api.clearSearchCache();message("已清除分类缓存");}).setNegativeButton("取消",null).show(),null,false);
             setting(box,Glyph.INFO,"关于","听书盒子  "+BuildConfig.VERSION_NAME,this::about,null,false);
         }else{
             String id=selectedBook.id;

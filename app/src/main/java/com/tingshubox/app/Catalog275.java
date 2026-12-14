@@ -18,13 +18,21 @@ final class Catalog275 {
     Catalog275() { this(Catalog275::request); }
     Catalog275(Fetch fetch) { this.fetch = fetch; }
 
+    static final class RateLimited extends IOException {
+        final long retryMillis;
+        RateLimited(long retryMillis) {
+            super("搜索过于频繁，请稍后再试");
+            this.retryMillis=retryMillis;
+        }
+    }
     static JSONObject parse(int status, String body) throws IOException {
         JSONObject obj = null;
         try { obj = new JSONObject(body); } catch (JSONException ignored) {}
         int code = obj == null ? status : obj.optInt("code", status);
-        if (status == 429 || code == 429) throw new IOException("搜索过于频繁，请稍后再试");
+        if (status == 429 || code == 429) throw new RateLimited(0);
         if (status < 200 || status >= 300 || (code != 200 && code != 0)) {
             String msg = obj == null ? "" : obj.optString("msg", "").trim();
+            if (msg.contains("频繁") || msg.contains("请求过多")) throw new RateLimited(0);
             if (!msg.isEmpty() && !msg.contains("<") && msg.length() < 80) throw new IOException(msg);
             throw new IOException("275 服务返回错误 " + (status == 200 ? code : status));
         }
@@ -42,6 +50,12 @@ final class Catalog275 {
         c.setRequestProperty("Accept", "application/json");
         try {
             int status = c.getResponseCode();
+            if (status==429) {
+                long seconds=c.getHeaderFieldInt("Retry-After",-1);
+                long delay=seconds>=0 ? seconds*1000L :
+                        Math.max(0,c.getHeaderFieldDate("Retry-After",0)-System.currentTimeMillis());
+                throw new RateLimited(delay);
+            }
             InputStream stream = status >= 400 ? c.getErrorStream() : c.getInputStream();
             if (stream == null) return parse(status, "");
             StringBuilder text = new StringBuilder();

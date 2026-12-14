@@ -4,6 +4,22 @@ import java.util.*;
 
 /** Each label maps to one or more explicit browsing queries. Names never populate the search field. */
 final class Topics {
+    // One rule for rankings, saved pages, local selections and live query results.
+    static boolean isStory(Book b) {
+        String text=b.genre+" "+b.title+" "+b.teller+" "+b.author;
+        if(text.contains("评书")||text.contains("評書")||text.contains("评话")
+                ||text.contains("評話")||text.contains("讲古")||text.contains("講古"))return true;
+        for(Topic t:ALL) {
+            if(!t.storytelling)continue;
+            // Two-character names are also frequent prefixes of unrelated names.
+            if(t.label.length()==2){
+                if(b.teller.equals(t.label)||b.author.equals(t.label)
+                        ||b.title.startsWith(t.label+"：")||b.title.startsWith(t.label+"|"))return true;
+            }else if(text.contains(t.label))return true;
+        }
+        return text.contains("吴儒")||text.contains("韩占军");
+    }
+
     static final class Topic {
         final String label;
         final String[] terms;
@@ -19,11 +35,8 @@ final class Topics {
         boolean accepts(Book book){
             if (!book.available()) return false;
             String text=book.title+" "+book.teller+" "+book.author;
-            if(all()){
-                boolean performer=text.contains("评书") || text.contains("评话") || text.contains("讲古");
-                for(Topic t:ALL) if(t.storytelling&&text.contains(t.label))performer=true;
-                return storytelling==performer;
-            }
+            if(storytelling!=isStory(book))return false;
+            if(all())return true;
             if (unclassified()) {
                 for(Topic topic:ALL) {
                     if(text.contains(topic.label))return false;
@@ -112,3 +125,4 @@ final class Topics {
         new Topic(true, "其他评书", "评书", "评话", "讲古"),
     };
 }
+

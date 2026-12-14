@@ -12,6 +12,7 @@ import java.util.concurrent.*;
 public class Api275 {
     public interface Callback<T> { void onSuccess(T result); void onError(String message); }
     private final Catalog275 catalog = new Catalog275();
+    private final SearchPages pages = new SearchPages(catalog);
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final int PREVIEW_SIZE = 48;
@@ -69,8 +70,10 @@ public class Api275 {
             return updates;
         }, cb);
     }
+    void invalidateSearch(String keyword) { pages.invalidate(keyword); }
+    void clearSearchCache() { pages.invalidate(null); }
     public void search(String keyword, int page, Callback<Catalog275.Results> cb) {
-        submit(() -> catalog.search(keyword, page), cb);
+        submit(() -> pages.search(keyword, page), cb);
     }
     public void loadTracks(Book book, boolean refresh, Consumer<List<Track>> preview, Callback<List<Track>> cb) {
         CachedTracks cached = trackCache.get(book.id);
