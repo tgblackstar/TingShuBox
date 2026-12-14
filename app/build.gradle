@@ -7,17 +7,18 @@ android {
     compileSdk 35
     buildFeatures { buildConfig true }
     defaultConfig {
-        applicationId 'com.tingshubox.app'
+        // Keep the release ID and signing certificate stable across updates.
+        applicationId 'com.tingshubox.app.stable'
         minSdk 26
         targetSdk 35
-        versionCode 15
-        versionName '0.4.5'
+        versionCode 16
+        versionName '0.4.6'
     }
     buildTypes {
         release { minifyEnabled false }
         debug {
             debuggable true
-            if (project.hasProperty('sideBySide')) applicationIdSuffix '.fmstream045'
+            applicationIdSuffix '.debug'
         }
     }
     compileOptions {
