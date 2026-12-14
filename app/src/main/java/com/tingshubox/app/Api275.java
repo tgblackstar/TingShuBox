@@ -3,6 +3,9 @@ package com.tingshubox.app;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.LruCache;
+import java.util.function.Consumer;
 import java.util.List;
 import java.util.concurrent.*;
 
@@ -11,6 +14,21 @@ public final class Api275 {
     private final Catalog275 catalog = new Catalog275();
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
+    private static final int PREVIEW_SIZE = 48;
+    private static final long TRACK_CACHE_AGE = 10 * 60_000L;
+    private static final class CachedTracks {
+        final int listedCount;
+        final long loadedAt = SystemClock.elapsedRealtime();
+        final List<Track> tracks;
+
+        CachedTracks(Book book, List<Track> tracks) {
+            listedCount = book.count;
+            this.tracks = tracks;
+        }
+    }
+    private final LruCache<String,CachedTracks> trackCache = new LruCache<String,CachedTracks>(20_000) {
+        @Override protected int sizeOf(String id, CachedTracks value) { return value.tracks.size(); }
+    };
     private Future<?> running;
     private volatile int generation;
 
@@ -54,8 +72,31 @@ public final class Api275 {
     public void search(String keyword, int page, Callback<Catalog275.Results> cb) {
         submit(() -> catalog.search(keyword, page), cb);
     }
-    public void loadTracks(Book book,Callback<List<Track>> cb) {
-        submit(() -> catalog.tracks(book,null),cb);
+    public void loadTracks(Book book, boolean refresh, Consumer<List<Track>> preview, Callback<List<Track>> cb) {
+        CachedTracks cached = trackCache.get(book.id);
+        if (!refresh && cached != null && SystemClock.elapsedRealtime() - cached.loadedAt < TRACK_CACHE_AGE
+                && (book.count == cached.listedCount || book.count == cached.tracks.size())) {
+            cancel();
+            cb.onSuccess(cached.tracks);
+            return;
+        }
+
+        int token = generation + 1;
+        submit(() -> {
+            if (preview != null && book.count > PREVIEW_SIZE) {
+                List<Track> first = catalog.preview(book,PREVIEW_SIZE);
+                if (!first.isEmpty()) {
+                    main.post(() -> { if (generation == token) preview.accept(first); });
+                }
+            }
+            return catalog.tracks(book,null);
+        }, new Callback<List<Track>>() {
+            public void onSuccess(List<Track> tracks) {
+                trackCache.put(book.id,new CachedTracks(book,tracks));
+                cb.onSuccess(tracks);
+            }
+            public void onError(String message) { cb.onError(message); }
+        });
     }
     public void shutdown() { cancel(); io.shutdownNow(); main.removeCallbacksAndMessages(null); }
 }

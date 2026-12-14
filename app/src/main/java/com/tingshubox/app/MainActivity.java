@@ -54,6 +54,8 @@ public final class MainActivity extends Activity {
     private final ArrayList<Book> searchResults=new ArrayList<>(), shelf=new ArrayList<>(), history=new ArrayList<>(), home=new ArrayList<>();
     private final ArrayList<Track> chapters=new ArrayList<>(), localTracks=new ArrayList<>();
     private Book selectedBook;
+    private boolean loadingAlbum;
+    private String pendingTrack = "";
     private int nextPage, returnIndex, returnTop, feature;
     private boolean popular, fetching, bound, seeking, reverse;
     private String lastQuery="", lastMedia="", lastCover="";
@@ -859,7 +861,7 @@ public final class MainActivity extends Activity {
         bar.getChildAt(0).setOnClickListener(v->onBackPressed());
         bar.addView(new View(this),fill(1));
         bar.addView(whiteIcon(Glyph.SHARE,"分享",()->share(b.title)),size(44,44));
-        bar.addView(whiteIcon(Glyph.REFRESH,"刷新目录",()->loadAlbum(b,false)),size(44,44));
+        bar.addView(whiteIcon(Glyph.REFRESH,"刷新目录",()->loadAlbum(b,false,true)),size(44,44));
         layer.addView(bar,size(-1,44));
         LinearLayout line=row();line.addView(art(b,6,16),gap(size(94,94),15,0,12,0));
         LinearLayout right=col();TextView title=label(b.title,15,WHITE,true);title.setMaxLines(2);
@@ -942,6 +944,9 @@ public final class MainActivity extends Activity {
     private Listening.Entry mark(Book b){return new Listening.Entry(prefs,b);}
     private boolean active(Book b){return playback!=null && playback.total()>0 && playback.currentBook()!=null && b.id.equals(playback.currentBook().id);}
     private void loadAlbum(Book b,boolean autoResume){
+        loadAlbum(b,autoResume,false);
+    }
+    private void loadAlbum(Book b,boolean autoResume,boolean refresh){
         if(!b.available()){message("这个版本暂无公开目录，请选择其他版本");return;}
         if(page!=Page.ALBUM){
             origin=page;returnIndex=list.getFirstVisiblePosition();
@@ -949,8 +954,19 @@ public final class MainActivity extends Activity {
         }
         if(selectedBook==null || !selectedBook.id.equals(b.id))reverse=false;
         selectedBook=b;chapters.clear();show(Page.ALBUM);status(true,"");
-        api.loadTracks(b,new Api275.Callback<List<Track>>(){
+        loadingAlbum=true;
+        pendingTrack="";
+        resume.setText("加载目录…");
+        api.loadTracks(b,refresh,autoResume||reverse?null:first->{
+            chapters.addAll(first);
+            adapter.notifyDataSetChanged();
+        },new Api275.Callback<List<Track>>(){
             public void onSuccess(List<Track> result){
+                int visible=list.getFirstVisiblePosition();
+                int top=list.getChildCount()>0?list.getChildAt(0).getTop():0;
+                String anchor=visible>0&&visible<chapters.size()?chapters.get(realIndex(visible)).sourceUri:"";
+                loadingAlbum=false;
+                chapters.clear();
                 chapters.addAll(result);selectedBook=b.withCount(result.size());
                 metrics.opened(selectedBook,result);albumHeaderRefresh();
                 int i=shelfIndex(b);
@@ -962,11 +978,34 @@ public final class MainActivity extends Activity {
                 Listening.Entry e=mark(b);int saved=e.resolve(result);
                 resume.setText(active(b)||e.time>0||e.position>0||e.index>0?"继续听":"开始听");
                 adapter.notifyDataSetChanged();status(false,"");
+                if(!pendingTrack.isEmpty()){
+                    int requested=chapterIndex(pendingTrack);
+                    pendingTrack="";
+                    if(requested<0){status(false,"原章节已变动，请重新选集");return;}
+                    list.setSelection(realIndex(requested));
+                    startAlbumAt(requested);
+                    return;
+                }
                 if(saved<0){status(false,"原章节已变动，请重新选集");return;}
-                locate();if(autoResume)startAlbumAt(saved);
+                int position=chapterIndex(anchor);
+                if(position>=0)list.setSelectionFromTop(realIndex(position),top);
+                else locate();
+                if(autoResume)startAlbumAt(saved);
             }
-            public void onError(String error){resume.setText("刷新目录");resume.setOnClickListener(v->loadAlbum(b,autoResume));status(false,"目录加载失败，"+error);}
+            public void onError(String error){
+                loadingAlbum=false;
+                chapters.clear();adapter.notifyDataSetChanged();
+                resume.setText("刷新目录");
+                resume.setOnClickListener(v->loadAlbum(b,autoResume,true));
+                status(false,"目录加载失败，"+error);
+            }
         });
+    }
+    private int chapterIndex(String uri){
+        if(!uri.isEmpty())for(int i=0;i<chapters.size();i++){
+            if(uri.equals(chapters.get(i).sourceUri))return i;
+        }
+        return -1;
     }
     private List<Book> books(){
         switch(page){
@@ -1013,6 +1052,11 @@ public final class MainActivity extends Activity {
     }
     private void startAlbumAt(int i){
         if(selectedBook==null||i<0||i>=chapters.size())return;
+        if(loadingAlbum){
+            pendingTrack=chapters.get(i).sourceUri;
+            resume.setText("加载后播放…");
+            return;
+        }
         Listening.Entry e=mark(selectedBook);
         startPlaylist(selectedBook,chapters,i,e.matches(i,chapters.get(i))?e.position:0);
         resume.setText("继续听");

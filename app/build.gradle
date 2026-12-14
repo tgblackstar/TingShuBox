@@ -10,14 +10,14 @@ android {
         applicationId 'com.tingshubox.app'
         minSdk 26
         targetSdk 35
-        versionCode 11
-        versionName '0.4.1'
+        versionCode 12
+        versionName '0.4.2'
     }
     buildTypes {
         release { minifyEnabled false }
         debug {
             debuggable true
-            if (project.hasProperty('sideBySide')) applicationIdSuffix '.fmstream'
+            if (project.hasProperty('sideBySide')) applicationIdSuffix '.fmstream042'
         }
     }
     compileOptions {

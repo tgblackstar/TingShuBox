@@ -17,7 +17,10 @@ import java.util.concurrent.*;
 final class Covers {
     private final File dir;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final ThreadPoolExecutor pool = (ThreadPoolExecutor) Executors.newFixedThreadPool(4);
+    private final HashMap<String,Runnable> queued = new HashMap<>();
+    private final LruCache<String,Long> failedAt = new LruCache<>(128);
+    private long lastTrim;
     private final HashMap<String,Set<FrameLayout>> pending = new HashMap<>();
     private final LruCache<String,Bitmap> memory = new LruCache<String,Bitmap>(10*1024*1024) {
         protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
@@ -42,6 +45,10 @@ final class Covers {
         ImageView image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         frame.addView(image,-1,-1);
+        frame.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) { request(frame); }
+            @Override public void onViewDetachedFromWindow(View view) { unbind(frame); }
+        });
         return frame;
     }
     void bind(FrameLayout frame, Book book) {
@@ -50,7 +57,12 @@ final class Covers {
         else if (key.startsWith("/")) key = Catalog275.HOST + key;
         else if (key.startsWith("http://")) key = "https://" + key.substring(7);
         String old = (String)frame.getTag();
-        if (old != null && pending.containsKey(old)) pending.get(old).remove(frame);
+        if (key.equals(old) && book.id.equals(((TextView)frame.getChildAt(0)).getTag())) {
+            if (frame.isAttachedToWindow()) request(frame);
+            return;
+        }
+        unbind(frame);
+        frame.getChildAt(0).setTag(book.id);
         frame.setTag(key);
         int[] palette = {0xff357f82,0xff69526c,0xff945840,0xff416696,0xff8a703b,0xff446b59};
         int tint = palette[Math.floorMod(book.id.hashCode(),palette.length)];
@@ -60,23 +72,55 @@ final class Covers {
         String title = book.shortTitle();
         int n = Math.min(title.codePointCount(0,title.length()),6);
         ((TextView)frame.getChildAt(0)).setText(title.substring(0,title.offsetByCodePoints(0,n)));
-        Bitmap cached = memory.get(key);
-        set(frame,cached);
-        if (closed || cached!=null || !key.startsWith("https://")) return;
-        final String url = key;
-        if (pending.containsKey(key)) { pending.get(key).add(frame); return; }
-        HashSet<FrameLayout> targets = new HashSet<>();
+        set(frame,memory.get(key));
+        if (frame.isAttachedToWindow()) request(frame);
+    }
+    private void unbind(FrameLayout frame) {
+        String key = (String)frame.getTag();
+        Set<FrameLayout> targets = pending.get(key);
+        if (targets == null) return;
+        targets.remove(frame);
+        Runnable task = queued.get(key);
+        if (targets.isEmpty() && task != null && pool.remove(task)) {
+            queued.remove(key);
+            pending.remove(key);
+        }
+    }
+    private void request(FrameLayout frame) {
+        String url = (String)frame.getTag();
+        if (closed || url == null || !url.startsWith("https://")) return;
+        if (frame.getChildAt(0).getVisibility() == View.INVISIBLE) return;
+        Bitmap cached = memory.get(url);
+        if (cached != null) {
+            set(frame,cached);
+            return;
+        }
+        Long failure = failedAt.get(url);
+        if (failure != null && SystemClock.elapsedRealtime() - failure < 30_000) return;
+        Set<FrameLayout> targets = pending.get(url);
+        if (targets != null) {
+            targets.add(frame);
+            return;
+        }
+        targets = new HashSet<>();
         targets.add(frame);
-        pending.put(key, targets);
-        pool.submit(() -> {
+        pending.put(url,targets);
+        Runnable task = () -> {
             Bitmap bitmap = read(url);
             main.post(() -> {
+                queued.remove(url);
                 Set<FrameLayout> views = pending.remove(url);
-                if (closed || views==null || bitmap==null) return;
+                if (closed || views == null) return;
+                if (bitmap == null) {
+                    failedAt.put(url,SystemClock.elapsedRealtime());
+                    return;
+                }
                 memory.put(url,bitmap);
-                for (FrameLayout v:views) if (url.equals(v.getTag())) set(v,bitmap);
+                for (FrameLayout v : views) if (url.equals(v.getTag())) set(v,bitmap);
             });
-        });
+        };
+        queued.put(url,task);
+        pool.execute(task);
     }
     private static void set(FrameLayout view, Bitmap b) {
         view.getChildAt(0).setVisibility(b == null ? View.VISIBLE : View.INVISIBLE);
@@ -96,8 +140,8 @@ final class Covers {
             }
             conn=(HttpURLConnection)new URL(key).openConnection();
             conn.setRequestProperty("User-Agent",Catalog275.UA);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
             if (conn.getResponseCode()!=200) return null;
             tmp=File.createTempFile("pic",".part",dir);
             try(InputStream in=conn.getInputStream(); OutputStream out=new FileOutputStream(tmp)){
@@ -126,6 +170,9 @@ final class Covers {
         return BitmapFactory.decodeFile(file.getPath(),opts);
     }
     private synchronized void trim() {
+        long now = SystemClock.elapsedRealtime();
+        if (lastTrim != 0 && now - lastTrim < 10_000) return;
+        lastTrim = now;
         File[] files=dir.listFiles((d,n)->n.endsWith(".img"));
         if(files==null) return;
         long size=0;
@@ -137,5 +184,5 @@ final class Covers {
             size-=f.length(); f.delete();
         }
     }
-    void close() { closed=true; pending.clear(); pool.shutdownNow(); memory.evictAll(); }
+    void close() { closed=true; pending.clear(); queued.clear(); pool.shutdownNow(); memory.evictAll(); }
 }

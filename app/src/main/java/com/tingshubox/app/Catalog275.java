@@ -48,6 +48,7 @@ final class Catalog275 {
             try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
                 char[] buf = new char[8192];
                 for (int n; (n = reader.read(buf)) != -1;) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                     text.append(buf, 0, n);
                     if (text.length() > 8000000) throw new IOException("275 返回的单页数据过大");
                 }
@@ -136,6 +137,33 @@ final class Catalog275 {
         return result;
     }
 
+    private static JSONObject readTrackPage(Fetch fetch, String album, int page, int size) throws Exception {
+        return fetch.read("/api/albums/" + album + "/tracks?user_id=-1&page=" + page + "&page_size=" + size,
+                "/book.html?id=" + album);
+    }
+
+    List<Track> preview(Book book, int size) throws Exception {
+        if (!book.available()) throw new IOException("没有可用目录");
+        JSONObject response = readTrackPage(fetch,book.id.substring(6),1,size);
+        List<Track> tracks = new ArrayList<>();
+        appendTracks(response,tracks,new HashSet<>());
+        tracks.sort(Comparator.comparingInt(t -> t.number));
+        return tracks;
+    }
+
+    private static int appendTracks(JSONObject response,List<Track> tracks,Set<Long> seen) throws IOException {
+        JSONArray rows = response.optJSONArray("data");
+        if (rows == null) throw new IOException("275 目录格式已改变");
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            long id = row.optLong("id", 0);
+            if (id <= 0 || !seen.add(id)) continue;
+            tracks.add(Track.remote(row, tracks.size() + 1));
+        }
+        return rows.length();
+    }
+
     List<Track> tracks(Book book, Progress progress) throws Exception {
         if (!book.available()) throw new IOException("此版本暂无公开目录，请选择标有「打开听」的版本");
         String album = book.id.substring(6);
@@ -143,22 +171,13 @@ final class Catalog275 {
         Set<Long> seen = new HashSet<>();
         for (int page = 1; page <= 100; page++) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            JSONObject response = fetch.read("/api/albums/" + album + "/tracks?user_id=-1&page=" + page + "&page_size=2000",
-                    "/book.html?id=" + album);
-            JSONArray rows = response.optJSONArray("data");
-            if (rows == null) throw new IOException("275 目录格式已改变");
+            JSONObject response = readTrackPage(fetch,album,page,2000);
             int before = tracks.size();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                if (row == null) continue;
-                long id = row.optLong("id", 0);
-                if (id <= 0 || !seen.add(id)) continue;
-                tracks.add(Track.remote(row, tracks.size() + 1));
-            }
+            int rowCount = appendTracks(response,tracks,seen);
             int total = response.optInt("total", -1);
             if (tracks.isEmpty()) throw new IOException("此版本暂无可播放章节");
             if (progress != null) progress.display(tracks.size(), total);
-            if (tracks.size() >= total && total > 0 || total <= 0 && rows.length() < 2000) {
+            if (tracks.size() >= total && total > 0 || total <= 0 && rowCount < 2000) {
                 tracks.sort(Comparator.comparingInt(t -> t.number));
                 return tracks;
             }
