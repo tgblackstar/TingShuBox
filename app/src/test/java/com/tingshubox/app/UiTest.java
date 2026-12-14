@@ -109,39 +109,111 @@ public class UiTest {
         click("订阅");layout();assertEquals(1,list.getCount());assertEquals(3,((ViewGroup)list.getChildAt(0)).getChildCount());
     }
  }
- @Test public void rankedListsCanAppendWhileNetworkIsBusy() throws Exception {
+ private void setField(String name,Object value) throws Exception {
+    Field field=MainActivity.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(a,value);
+ }
+ private static final class WaitingApi extends Api275 {
+    String query;
+    int page,calls;
+    Callback<Catalog275.Results> pending;
+    WaitingApi(Context context){super(context);}
+    @Override public void expandedRank(boolean popular,Callback<Catalog275.Results> cb){}
+    @Override public void search(String keyword,int requested,Callback<Catalog275.Results> cb){
+        query=keyword;
+        page=requested;
+        calls++;
+        pending=cb;
+    }
+ }
+ private WaitingApi waitForNetwork() throws Exception {
+    ((Api275)f("api")).shutdown();
+    WaitingApi api=new WaitingApi(a);
+    setField("api",api);
+    return api;
+ }
+ @Test public void allHomeChannelsAppendWhileNetworkIsBusy() throws Exception {
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();
+        WaitingApi api=waitForNetwork();
         ListView list=(ListView)f("list");
         Runnable advance=(Runnable)f("loadNearEnd");
-        Method useSelection=MainActivity.class.getDeclaredMethod("useSelection");
-        useSelection.setAccessible(true);
         Method acceptRank=MainActivity.class.getDeclaredMethod("acceptRank",List.class,boolean.class);
         acceptRank.setAccessible(true);
-        for(String channel:List.of("热门","最新")){
+        ArrayList<Book> choices=new ArrayList<>();
+        for(int i=0;i<40;i++)choices.add(new Book("album:"+(99110000+i),"单田芳评书 连载中 "+i,"","","",10));
+        choices.add(new Book("album:99120000","已完结的小说","","","",50));
+        choices.add(choices.get(0));
+        setField("selection",choices);
+        for(String channel:List.of("热门","最新","推荐","连载","评书")){
             click(channel);layout();
-            ((Api275)f("api")).cancel();
-            Field fetching=MainActivity.class.getDeclaredField("fetching");
-            fetching.setAccessible(true);
-            fetching.setBoolean(a,true);
-            useSelection.invoke(a);
+            advance.run();layout();
             int count=list.getCount();
+            if(count<10){
+                setField("feedMoved",true);
+                advance.run();layout();
+                count=list.getCount();
+            }
+            assertTrue(channel,count>=10);
             list.setSelection(Math.max(1,count-10));layout();
             int first=list.getFirstVisiblePosition();
-            assertTrue(list.getLastVisiblePosition()<count-3);
+            assertTrue(channel,list.getLastVisiblePosition()<count-3);
             String anchor=((Book)list.getItemAtPosition(first)).id;
             advance.run();layout();
-            assertEquals(count+20,list.getCount());
-            assertEquals(first,list.getFirstVisiblePosition());
-            Book extra=new Book("album:99000001","返回较晚的榜单","","","",100);
-            acceptRank.invoke(a,List.of(extra,extra,(Book)list.getItemAtPosition(first)),false);
+            assertEquals(channel,count+20,list.getCount());
+            assertEquals(channel,first,list.getFirstVisiblePosition());
+            Book extra=new Book("album:99000001","返回较晚的评书 连载中","","","",100);
+            if(channel.equals("评书")){
+                advance.run();
+                assertEquals("评书",api.query);
+                Catalog275.Results result=new Catalog275.Results();
+                result.books.addAll(List.of(extra,extra,choices.get(40)));
+                api.pending.onSuccess(result);
+            }else{
+                assertTrue((boolean)f("fetching"));
+                acceptRank.invoke(a,List.of(extra,extra,(Book)list.getItemAtPosition(first)),false);
+            }
             layout();
-            assertEquals(count+20,list.getCount());
-            assertEquals(anchor,((Book)list.getItemAtPosition(first)).id);
+            assertEquals(channel,count+20,list.getCount());
+            assertEquals(channel,anchor,((Book)list.getItemAtPosition(first)).id);
             Set<String> ids=new HashSet<>();
             for(int i=0;i<list.getCount();i++)assertTrue(ids.add(((Book)list.getItemAtPosition(i)).id));
             for(Object row:(List<?>)f("reserve"))assertTrue(ids.add(((Book)row).id));
-            assertTrue(ids.contains(extra.id));
+            assertTrue(channel,ids.contains(extra.id));
+            if(channel.equals("评书")||channel.equals("连载"))assertFalse(ids.contains("album:99120000"));
+        }
+    }
+ }
+ @Test public void searchAndCategoryPrefetchOnceBeforeBottom() throws Exception {
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        WaitingApi api=waitForNetwork();
+        ListView list=(ListView)f("list");
+        Runnable advance=(Runnable)f("loadNearEnd");
+        Catalog275.Results batch=new Catalog275.Results();
+        batch.more=true;
+        for(int i=0;i<30;i++)batch.books.add(new Book("album:"+(997000+i),"玄幻"+i,"","","",10));
+        for(boolean category:new boolean[]{false,true}){
+            if(category){
+                click("分类");layout();click("玄幻奇幻");layout();
+            }else{
+                ((EditText)f("searchInput")).setText("玄幻");click("搜索");layout();
+            }
+            assertEquals(1,api.page);
+            api.pending.onSuccess(batch);layout();
+            int calls=api.calls;
+            advance.run();
+            assertEquals(calls,api.calls);
+            list.setSelection(20);layout();
+            assertTrue(list.getLastVisiblePosition()<list.getCount()-3);
+            advance.run();advance.run();
+            assertEquals(calls+1,api.calls);
+            assertEquals(2,api.page);
+            api.pending.onSuccess(batch);layout();
+            advance.run();
+            assertEquals(3,api.page);
+            assertEquals(30,list.getCount());
         }
     }
  }
@@ -149,6 +221,7 @@ public class UiTest {
     try(var control=Robolectric.buildActivity(MainActivity.class)){
         a=control.setup().get();layout();
         ListView list=(ListView)f("list");
+        setField("selection",Collections.emptyList());
         int initial=list.getCount();
         Book first=(Book)list.getItemAtPosition(0);
         Method offer=MainActivity.class.getDeclaredMethod("addCandidates",List.class);
