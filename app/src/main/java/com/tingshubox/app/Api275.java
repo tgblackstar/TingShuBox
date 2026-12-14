@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 import java.util.List;
 import java.util.concurrent.*;
 
-public final class Api275 {
+public class Api275 {
     public interface Callback<T> { void onSuccess(T result); void onError(String message); }
     private final Catalog275 catalog = new Catalog275();
     private final ExecutorService io = Executors.newFixedThreadPool(2);
