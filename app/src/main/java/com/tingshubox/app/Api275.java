@@ -35,6 +35,9 @@ public final class Api275 {
     public void rank(boolean popular, Callback<Catalog275.Results> cb) {
         submit(() -> catalog.rank(popular), cb);
     }
+    public void expandedRank(boolean popular, Callback<Catalog275.Results> cb) {
+        submit(() -> catalog.rank(popular,100), cb);
+    }
     public void checkSubscriptions(List<Book> books, Callback<java.util.Map<String,Integer>> cb) {
         submit(() -> {
             java.util.Map<String,Integer> updates = new java.util.HashMap<>();

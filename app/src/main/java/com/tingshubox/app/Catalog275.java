@@ -72,7 +72,10 @@ final class Catalog275 {
     }
 
     Results rank(boolean popular) throws Exception {
-        String query = popular ? "play&limit=10" : "extract&limit=20";
+        return rank(popular,popular?10:20);
+    }
+    Results rank(boolean popular,int limit) throws Exception {
+        String query = (popular ? "play" : "extract")+"&limit="+limit;
         return parseBooks(fetch.read("/tingyou-app/rank?type=" + query, "/").optJSONObject("data"), true);
     }
 

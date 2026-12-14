@@ -79,6 +79,37 @@ public class UiTest {
         click("订阅");layout();assertEquals(1,list.getCount());assertEquals(3,((ViewGroup)list.getChildAt(0)).getChildCount());
     }
  }
+ @Test public void continuousFeed()throws Exception{
+    try(var control=Robolectric.buildActivity(MainActivity.class)){
+        a=control.setup().get();layout();
+        ListView list=(ListView)f("list");
+        int initial=list.getCount();
+        Book first=(Book)list.getItemAtPosition(0);
+        Method offer=MainActivity.class.getDeclaredMethod("addCandidates",List.class);
+        offer.setAccessible(true);
+        ArrayList<Book> rows=new ArrayList<>();rows.add(first);
+        for(int i=0;i<35;i++)rows.add(new Book("album:"+(90123450+i),"新书"+i,"","","",10));
+        rows.add(rows.get(2));
+        offer.invoke(a,rows);
+        Runnable check=(Runnable)f("loadNearEnd");
+        check.run();assertEquals(initial,list.getCount());
+        list.setSelection(initial-1);layout();
+        check.run();layout();
+        assertEquals(initial+20,list.getCount());
+        assertEquals(first.id,((Book)list.getItemAtPosition(0)).id);
+        assertEquals("新书0",((Book)list.getItemAtPosition(initial)).title);
+        check.run();assertEquals(initial+20,list.getCount());
+        list.setSelection(initial+19);layout();check.run();layout();
+        assertEquals(initial+35,list.getCount());
+        assertEquals("新书34",((Book)list.getItemAtPosition(initial+34)).title);
+        list.setSelection(initial+15);layout();
+        int before=list.getFirstVisiblePosition();
+        list.performItemClick(list.getChildAt(0),before,before);layout();
+        a.onBackPressed();layout();
+        assertEquals(initial+35,list.getCount());assertEquals(before,list.getFirstVisiblePosition());
+        click("热门");layout();assertEquals(10,list.getCount());
+    }
+ }
  @Test public void categories() throws Exception {
     SharedPreferences tp=RuntimeEnvironment.getApplication().getSharedPreferences("topic_books",0);
     tp.edit().clear()
@@ -109,7 +140,7 @@ public class UiTest {
         click("玄幻奇幻");layout();
         assertEquals("BROWSE",f("page").toString());
         ListView list=(ListView)f("list");
-        assertEquals(2,list.getCount());assertNotNull(find(list,"更多专辑"));
+        assertEquals(1,list.getCount());assertNull(find(list,"更多专辑"));assertEquals(2,f("topicNext"));
         click("玄幻奇幻 ▾");
         android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dialog);

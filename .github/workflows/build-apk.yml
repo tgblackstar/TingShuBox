@@ -36,8 +36,8 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v7
         with:
-          name: TingShuBox-v0.4.0-debug-APK
+          name: TingShuBox-v0.4.1-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run UI tests
-        run: gradle --no-daemon --refresh-dependencies -PsideBySide :app:testDebugUnitTest
+        run: gradle --no-daemon -PsideBySide :app:testDebugUnitTest

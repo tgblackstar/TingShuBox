@@ -65,7 +65,7 @@ public final class MainActivity extends Activity {
     private FrameLayout playerCover;
     private TextView nowTitle, timeLabel, hint, speed, follow, resume, order, clearHistory, resultCount;
     private EditText searchInput;
-    private ListView list;
+    private BookList list;
     private SeekBar seekbar;
     private Glyph toggle;
     private final Glyph[] icons=new Glyph[5];
@@ -140,6 +140,128 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},2701);
     }
+    // Draw only during touch/fling, including on themes that suppress platform scrollbars.
+    private final class BookList extends ListView {
+        private final Paint thumb=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean scrolling;
+        private long idleAt=-1000;
+        BookList(){super(MainActivity.this);setVerticalScrollBarEnabled(false);setSmoothScrollbarEnabled(true);}
+        void moving(boolean active){
+            if(scrolling==active)return;
+            scrolling=active;
+            if(!active)idleAt=SystemClock.uptimeMillis();
+            invalidate();
+        }
+        void resetThumb(){scrolling=false;idleAt=-1000;invalidate();}
+        @Override protected void dispatchDraw(Canvas canvas){
+            super.dispatchDraw(canvas);
+            long elapsed=SystemClock.uptimeMillis()-idleAt;
+            if(!scrolling&&elapsed>=220)return;
+            int range=computeVerticalScrollRange(),extent=computeVerticalScrollExtent();
+            if(extent<=0||range<=extent)return;
+            float height=getHeight(),length=Math.min(height,Math.max(dp(26),height*extent/range));
+            float fraction=Math.max(0f,Math.min(1f,computeVerticalScrollOffset()/(float)(range-extent)));
+            float y=(height-length)*fraction;
+            thumb.setColor(0xff41474c);
+            thumb.setAlpha(scrolling?135:Math.max(0,(int)(135*(1-elapsed/220f))));
+            float right=getWidth()-dp(2);
+            canvas.drawRoundRect(right-dp(4),y,right,y+length,dp(1),dp(1),thumb);
+            if(!scrolling)postInvalidateOnAnimation();
+        }
+    }
+
+    private boolean pageQueued,pausedPaging,started;
+    private int emptyPages,feedChannel=-1,onlinePage;
+    private boolean rankExpanded,extrasRead;
+    private final ArrayList<Book> reserve=new ArrayList<>();
+    private final Runnable loadNearEnd=()->{
+        pageQueued=false;
+        if(!started||fetching||pausedPaging||!pagedScreen())return;
+        int count=adapter.getCount();
+        if(count>0&&(list.getChildCount()==0||list.getLastVisiblePosition()<count-3))return;
+        if(page==Page.HOME)appendHome();
+        else if(page==Page.SEARCH&&nextPage>0)fetchPage(nextPage);
+        else if(page==Page.BROWSE&&topicNext>0)fetchTopic(topicNext);
+    };
+    private boolean pagedScreen(){return page==Page.HOME||page==Page.BROWSE||page==Page.SEARCH;}
+    private void queuePage(){
+        if(pageQueued||!started||fetching||pausedPaging||!pagedScreen())return;
+        pageQueued=true;
+        list.postOnAnimation(loadNearEnd);
+    }
+    private void resetPaging(){
+        list.removeCallbacks(loadNearEnd);pageQueued=false;emptyPages=0;pausedPaging=false;
+    }
+    private void appended(int before,int after){
+        emptyPages=after>before?0:emptyPages+1;
+        if(emptyPages>=3){pausedPaging=true;return;}
+        queuePage();
+    }
+    private void pageFailed(){
+        fetching=false;pausedPaging=true;
+        if(adapter.getCount()>0)message("暂时无法加载，继续上滑重试");
+    }
+    private void resetFeed(){
+        feedChannel=channel;reserve.clear();rankExpanded=channel==4;extrasRead=channel==4;onlinePage=1;
+        emptyPages=0;pausedPaging=false;
+    }
+    private void addCandidates(List<Book> batch){
+        java.util.HashSet<String> ids=new java.util.HashSet<>();
+        for(Book b:feed)ids.add(b.id);
+        for(Book b:reserve)ids.add(b.id);
+        for(Book b:batch){
+            if(!b.available()||!ids.add(b.id))continue;
+            if(channel==3&&metrics.get(b).state(b)!=BookStats.ONGOING)continue;
+            if(channel==4&&!Topics.STORIES.accepts(b))continue;
+            reserve.add(b);
+        }
+        if(channel==0)reserve.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
+    }
+    private void appendBatch(){
+        int before=feed.size(),n=Math.min(20,reserve.size());
+        feed.addAll(reserve.subList(0,n));reserve.subList(0,n).clear();
+        if(n>0){
+            if(before==0)homeHeader();
+            adapter.notifyDataSetChanged();
+        }
+        appended(before,feed.size());
+    }
+    private void useSelection(){
+        extrasRead=true;
+        try(InputStream in=getAssets().open("selection.json");java.util.Scanner reader=new java.util.Scanner(in,"UTF-8")){
+            List<Book> choices=Catalog275.parseBooks(new JSONObject(reader.useDelimiter("\\A").next()),true).books;
+            if(channel==1)choices.sort((a,b)->Long.compare(metrics.get(b).plays,metrics.get(a).plays));
+            addCandidates(choices);
+        }catch(Exception ignored){}
+    }
+    private void appendHome(){
+        if(!reserve.isEmpty()){appendBatch();return;}
+        if(!rankExpanded){
+            fetching=true;
+            api.expandedRank(popular,new Api275.Callback<Catalog275.Results>(){
+                public void onSuccess(Catalog275.Results r){
+                    fetching=false;rankExpanded=true;addCandidates(r.books);appendHome();
+                }
+                public void onError(String e){fetching=false;rankExpanded=true;appendHome();}
+            });
+            return;
+        }
+        if(!extrasRead){
+            useSelection();
+            if(!reserve.isEmpty()){appendBatch();return;}
+        }
+        if(onlinePage<=0)return;
+        int request=onlinePage;
+        fetching=true;
+        api.search(channel==4?"评书":"小说",request,new Api275.Callback<Catalog275.Results>(){
+            public void onSuccess(Catalog275.Results r){
+                fetching=false;onlinePage=r.more?request+1:0;
+                addCandidates(r.books);appendBatch();
+            }
+            public void onError(String error){pageFailed();}
+        });
+    }
+
     private void buildUi(){
         root=col();root.setBackgroundColor(BG);
         root.setFocusableInTouchMode(true);
@@ -186,13 +308,18 @@ public final class MainActivity extends Activity {
         status=row();status.setPadding(dp(18),0,dp(16),0);
         hint=label("",13,SUB,false);hint.setMaxLines(2);
         status.addView(hint,gap(fill(-2),6,4,0,4));root.addView(status,size(-1,-2));
-        list=new ListView(this);list.setDivider(null);list.setCacheColorHint(Color.TRANSPARENT);
+        list=new BookList();list.setDivider(null);list.setCacheColorHint(Color.TRANSPARENT);
         list.setPadding(dp(14),0,dp(14),dp(6));list.setClipToPadding(false);
         list.setAdapter(adapter);list.setOnItemClickListener((p,v,i,id)->tap(i));
         list.setOnItemLongClickListener((p,v,i,id)->longPress(i));
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
-            public void onScroll(AbsListView view,int first,int visible,int total){}
+            public void onScroll(AbsListView view,int first,int visible,int total){
+                if(visible>0&&first+visible>=total-2)queuePage();
+            }
             public void onScrollStateChanged(AbsListView view,int state){
+                list.moving(state!=SCROLL_STATE_IDLE);
+                if(state==SCROLL_STATE_TOUCH_SCROLL&&pausedPaging){pausedPaging=false;emptyPages=0;}
+                queuePage();
                 if(state==SCROLL_STATE_IDLE && page==Page.BROWSE && !fetching && !loadingStats)
                     requestStats();
             }
@@ -205,7 +332,20 @@ public final class MainActivity extends Activity {
         browseEmpty.setVisibility(View.GONE);
         resultArea.addView(browseEmpty,-1,-1);
         root.addView(resultArea,new LinearLayout.LayoutParams(-1,0,1));
+        list.setOnTouchListener(new View.OnTouchListener(){
+            float down;
+            public boolean onTouch(View v,MotionEvent event){
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN)down=event.getY();
+                if(event.getActionMasked()==MotionEvent.ACTION_UP&&down-event.getY()>dp(12)){
+                    if(pausedPaging){pausedPaging=false;emptyPages=0;}
+                    queuePage();
+                }
+                return false;
+            }
+        });
         directory=new ScrollView(this);
+        directory.setVerticalScrollBarEnabled(true);directory.setScrollbarFadingEnabled(true);
+        directory.setScrollBarDefaultDelayBeforeFade(100);directory.setScrollBarFadeDuration(220);
         directory.setVisibility(View.GONE);
         root.addView(directory,new LinearLayout.LayoutParams(-1,0,1));
         buildPlayer();
@@ -274,7 +414,8 @@ public final class MainActivity extends Activity {
     }
     private void show(Page target) {
         hideKeyboard();api.cancel();metrics.cancel();loadingStats=false;status(false,"");
-        page=target;
+        boolean restoreFeed=target==Page.HOME&&feedChannel==channel&&page!=Page.HOME&&!feed.isEmpty();
+        resetPaging();list.resetThumb();page=target;
         spotlight.removeAllViews();
         addButton.setVisibility(page==Page.SHELF?View.VISIBLE:View.GONE);
         int pad=dp(page==Page.SHELF?0:page==Page.ALBUM?0:8);
@@ -307,7 +448,10 @@ public final class MainActivity extends Activity {
                 searchInput.setText("");
                 top.addView(icon(Glyph.CHATS,"使用说明",this::about),size(44,44));
                 top.addView(icon(Glyph.SHARE,"分享",()->share("听书盒子 https://github.com/tgblackstar/TingShuBox")),size(40,44));
-                popular=channel==1;readHome();populate();homeHeader();refreshHome(false);break;
+                popular=channel==1;
+                if(restoreFeed)homeHeader();
+                else{readHome();populate();homeHeader();refreshHome(false);}
+                break;
             case DASH:
                 readHistory();top.addView(icon(Glyph.HISTORY,"播放历史",()->show(Page.HISTORY)),size(44,44));
                 if(history.isEmpty())status(false,"播放过的作品会显示在这里");
@@ -343,7 +487,7 @@ public final class MainActivity extends Activity {
                 header.removeAllViews();
                 albumHeader();break;
         }
-        adapter.notifyDataSetChanged();list.setSelection(0);
+        adapter.notifyDataSetChanged();list.setSelection(0);queuePage();
     }
     private void enterTopics(){
         topicSource=page;
@@ -488,11 +632,11 @@ public final class MainActivity extends Activity {
     }
     private void changeFilter(int order,int state){
         if(order==sortMode && state==statusMode)return;
-        sortMode=order;statusMode=state;
+        resetPaging();sortMode=order;statusMode=state;
         metrics.cancel();loadingStats=false;
         topicToolbar();
         list.setSelection(0);
-        if(!fetching)requestStats();
+        if(!fetching){requestStats();queuePage();}
     }
     private void topicToolbar(){
         header.removeAllViews();
@@ -559,6 +703,8 @@ public final class MainActivity extends Activity {
     }
     private void fetchTopic(int requested){
         if(fetching || page!=Page.BROWSE || topic.unclassified())return;
+        if(requested==1)resetPaging();
+        int previous=topicBooks.size();
         if(android.os.SystemClock.elapsedRealtime()<topicCooldown){
             topicNote="书源请求频繁，请稍后刷新";updateBrowseEmpty();return;
         }
@@ -587,9 +733,11 @@ public final class MainActivity extends Activity {
                 }
                 finishTopic();
                 if(requested==1)list.setSelection(0);
+                appended(previous,topicBooks.size());
             }
             public void onError(String error){
                 if(error.contains("频繁"))topicCooldown=android.os.SystemClock.elapsedRealtime()+60000L;
+                if(requested>1)pageFailed();
                 topicNote=allTopicBooks.isEmpty()?error+"，可点右上角刷新":"";
                 finishTopic();
             }
@@ -613,9 +761,9 @@ public final class MainActivity extends Activity {
             public void onSuccess(Catalog275.Results r){
                 home.clear();home.addAll(r.books);populate();homeHeader();
                 prefs.edit().putString(key,Listening.encode(home)).putLong("sync_"+key,System.currentTimeMillis()).apply();
-                status(false,"");adapter.notifyDataSetChanged();
+                status(false,"");adapter.notifyDataSetChanged();queuePage();
             }
-            public void onError(String msg){status(false,home.isEmpty()?msg:"当前显示已保存的书单");}
+            public void onError(String msg){status(false,home.isEmpty()?msg:"");queuePage();}
         });
     }
     private void checkUpdates(){
@@ -685,7 +833,7 @@ public final class MainActivity extends Activity {
         lastQuery=keyword;searchResults.clear();nextPage=0;show(Page.SEARCH);fetchPage(1);
     }
     private void fetchPage(int requested){
-        status(true,"");
+        int before=searchResults.size();status(true,"");
         api.search(lastQuery,requested,new Api275.Callback<Catalog275.Results>(){
             public void onSuccess(Catalog275.Results r){
                 java.util.Set<String> ids=new java.util.HashSet<>();
@@ -694,9 +842,9 @@ public final class MainActivity extends Activity {
                 nextPage=r.more?requested+1:0;
                 status(false,searchResults.isEmpty()?"未找到匹配作品，试试其他关键词":"");
                 resultCount.setText(searchResults.size()+" 个版本");
-                adapter.notifyDataSetChanged();
+                adapter.notifyDataSetChanged();appended(before,searchResults.size());
             }
-            public void onError(String e){status(false,"搜索失败，"+e);}
+            public void onError(String e){if(requested>1)pageFailed();else status(false,"搜索失败，"+e);}
         });
     }
     private void albumHeader(){
@@ -837,8 +985,6 @@ public final class MainActivity extends Activity {
             case ALBUM:startAlbumAt(realIndex(i));return;
             case LOCAL:startLocalAt(i);return;
             case SHELF:return;
-            case BROWSE:if(i==topicBooks.size()){if(topicNext>0&&!fetching)fetchTopic(topicNext);return;}break;
-            case SEARCH:if(i==searchResults.size()){if(nextPage>0&&!fetching)fetchPage(nextPage);return;}break;
             default:break;
         }
         if(i<0||i>=books().size())return;
@@ -923,11 +1069,12 @@ public final class MainActivity extends Activity {
     }
     private void message(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override protected void onStart(){
-        super.onStart();prefs.registerOnSharedPreferenceChangeListener(listener);
+        super.onStart();started=true;queuePage();prefs.registerOnSharedPreferenceChangeListener(listener);
         if(page==Page.HISTORY){readHistory();historyHint();}
         adapter.notifyDataSetChanged();handler.post(ticker);
     }
     @Override protected void onStop(){
+        started=false;list.removeCallbacks(loadNearEnd);pageQueued=false;list.resetThumb();
         prefs.unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacks(ticker);
         super.onStop();
     }
@@ -1004,7 +1151,7 @@ public final class MainActivity extends Activity {
     }
 
     private void populate(){
-        feed.clear();feed.addAll(home);
+        resetFeed();feed.clear();feed.addAll(home);
         if(channel==0||channel==3){
             mergeBooks(feed,Listening.read(prefs,"popular"));
             if(channel==0)feed.sort((x,y)->metrics.get(y).last.compareTo(metrics.get(x).last));
@@ -1328,17 +1475,16 @@ public final class MainActivity extends Activity {
     }
     private final class RowAdapter extends BaseAdapter{
         public int getCount(){
-            if(page==Page.BROWSE)return topicBooks.size()+(topicNext>0?1:0);
+            if(page==Page.BROWSE)return topicBooks.size();
             if(page==Page.ALBUM)return chapters.size();
             if(page==Page.LOCAL)return localTracks.size();
             if(page==Page.SHELF)return (shelf.size()+cols()-1)/cols();
-            return books().size()+(page==Page.SEARCH&&nextPage>0?1:0);
+            return books().size();
         }
-        public int getViewTypeCount(){return 5;}
+        public int getViewTypeCount(){return 4;}
         public int getItemViewType(int pos){
             if(page==Page.SHELF)return 2;
-            if(page==Page.BROWSE)return pos==topicBooks.size()?3:4;
-            if(page==Page.SEARCH && pos==searchResults.size())return 3;
+            if(page==Page.BROWSE)return 3;
             return page==Page.LOCAL||page==Page.ALBUM?1:0;
         }
         public Object getItem(int pos){
@@ -1351,14 +1497,11 @@ public final class MainActivity extends Activity {
         public View getView(int pos,View convert,ViewGroup parent){
             int type=getItemViewType(pos);
             if(type==2)return shelfRow(pos);
-            if(type==4){
+            if(type==3){
                 BrowseCell cell=convert instanceof BrowseCell?(BrowseCell)convert:new BrowseCell();
                 cell.bind(topicBooks.get(pos));return cell;
             }
-            if(type==3){
-                TextView more=label(page==Page.BROWSE?"更多专辑":"更多版本",15,GREEN,true);more.setGravity(Gravity.CENTER);
-                more.setMinimumHeight(dp(56));return more;
-            }
+
             Cell cell=convert instanceof Cell?(Cell)convert:new Cell(type==1);
             if(type==1)cell.track((Track)getItem(pos),page==Page.LOCAL?pos:realIndex(pos));
             else cell.book((Book)getItem(pos),pos);
