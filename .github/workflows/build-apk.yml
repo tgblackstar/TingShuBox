@@ -65,7 +65,8 @@ jobs:
           file="$RUNNER_TEMP/album-cover"
           curl --proto '=https' -fsS --max-time 25 --retry 1 "$url" -o "$file"
           echo "d8bf2057438f62e4fbe5b221a229bd293cf88a1eec7c8ff44acba7d83b38efbc  $file" | sha256sum -c -
-          key=$(printf %s "$url" | sha256sum | cut -d' ' -f1)
+          # Covers.cacheKey uses BigInteger.toString(16) without zero padding.
+          key=$(printf %s "$url" | sha256sum | cut -d' ' -f1 | sed 's/^0*//')
           mkdir -p app/src/main/assets/artwork
           cp "$file" "app/src/main/assets/artwork/$key"
       - name: Run UI tests
