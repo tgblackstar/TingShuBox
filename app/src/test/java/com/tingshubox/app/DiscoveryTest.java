@@ -73,4 +73,48 @@ public class DiscoveryTest {
         p.restore(next.snapshot());
         assertEquals(0,p.page());
     }
+    @Test public void excludeRomanceOnlyFromHome(){
+        for(String label:List.of("言情","言情通俗","古代言情","都市言情","現言","幻想言情","甜宠小说","现代言 情")){
+            Book b=book(81,"春日","甲",700);b.genre=label;
+            assertTrue(Topics.NOVELS.accepts(b));
+            for(int i=0;i<5;i++)assertFalse(label,Discovery.onHome(b,i));
+        }
+        for(String title:List.of("【言情】风起","听风丨古言重生","听风|都市甜寵","迷途｜悬疑言情","晨曦丨先婚后爱","评书·言情")){
+            Book b=book(82,title,"甲",900);b.genre="有声小说";
+            for(int i=0;i<5;i++)assertFalse(title,Discovery.onHome(b,i));
+        }
+        Book regular=book(84,"重生都市之修仙","甲",301);regular.genre="都市现代";
+        regular.intro="在这里，他收获了友情与爱情。";
+        assertTrue(Discovery.onHome(regular,0));
+        assertFalse(Discovery.onHome(regular.withCount(300),0));
+        assertFalse(Discovery.onHome(book(85,"儿童玄幻小说","甲",850),1));
+        Book late=book(84,"","",310);late.genre="言情";
+        assertFalse(Discovery.onHome(CardDetails.merge(regular,late).withCount(500),2));
+        assertTrue(Discovery.onHome(regular,2));
+        Book blurb=book(86,"穿越新世界","甲",370);blurb.intro="这是一部长篇古代言情小说。";
+        assertFalse(Discovery.onHome(blurb,2));
+    }
+    @Test public void homeRequiresFictionAndRejectsOtherProgrammes(){
+        String[][] blocked={
+            {"新闻联播","头条"},{"新闻联播","有声小说"},{"新闻联播",""},{"央视新闻直播间","都市"},
+            {"郭德纲相声精选","有声小说"},{"小品大全","综艺娱乐"},{"百家讲坛","历史军事"},
+            {"大秦帝国","历史小说"},{"两京十五日|历史悬疑","悬疑"},{"重生大明","历史架空"},
+            {"凡人修仙传解读","教育培训"},{"商业访谈","商业财经"},{"相聲合集","有聲小說"},
+            {"中国通史","有声小说"},{"大唐兴亡录","歷史"},{"经济新闻",""},{"助眠白噪音","轻音清心"},
+            {"都市生活指南","时尚生活"},{"周末读书会","文学"},{"二人转","民间曲艺"},
+            {"未来科学课",""},{"青春校园英语",""},{"长篇评书","评书"},{"小说推荐榜","小说"},
+            {"未知节目",""},{"口述回忆录","有声小说"},{"每天一课","教育培训"}
+        };
+        for(String[] item:blocked){
+            Book b=book(10,item[0],"",320);b.genre=item[1];
+            for(int tab=0;tab<4;tab++)assertFalse(item[0],Discovery.onHome(b,tab));
+        }
+        for(String label:List.of("都市现代","玄幻奇幻","刑侦反腐","武侠小说","科幻","仙侠","有声小说")){
+            Book b=book(11,"新作品","",301);b.genre=label;
+            for(int tab=0;tab<4;tab++)assertTrue(label,Discovery.onHome(b,tab));
+            assertFalse(Discovery.onHome(b,4));
+        }
+        assertTrue(Discovery.onHome(book(12,"凡人修仙传","光合积木",510),2));
+        assertTrue(Discovery.onHome(book(13,"三国演义","单田芳",125),4));
+    }
 }

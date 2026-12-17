@@ -50,6 +50,7 @@ final class BookStats {
         total=tracks.size();checked=System.currentTimeMillis();
     }
     int state(Book b){
+        if(b.siteState==FINISHED||b.siteState==ONGOING)return b.siteState;
         if(official==FINISHED||official==ONGOING)return official;
         String terminal=total==b.count?end:"";
         if(RUNNING.matcher(terminal).find())return ONGOING;

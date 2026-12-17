@@ -40,6 +40,7 @@ final class BrowseStats {
             try {record=new JSONObject(saved.getString(book.id,"{}"));}catch(JSONException ignored){}
         }
         value=new BookStats(record);
+        if(book.web){ value.official=book.siteState;if(value.last.isEmpty())value.last=book.siteDate; }
         data.put(book.id,value);
         return value;
     }
@@ -59,6 +60,7 @@ final class BrowseStats {
     void close(){ cancel();worker.shutdownNow();ui.removeCallbacksAndMessages(null); }
 
     boolean needs(Book b,int sort,int state){
+        if(b.web)return false;
         BookStats s=get(b);
         if(!s.measured(sort))return true;
         boolean stale=s.checked>0&&System.currentTimeMillis()-s.checked>24*3600000L;

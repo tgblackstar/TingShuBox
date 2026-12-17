@@ -33,7 +33,7 @@ public final class AudioDownloads extends BroadcastReceiver {
     }
 
     static final class Item {
-        final String key, title, tree;
+        final String key, title, tree, ext;
         final long id;
         String uri, state, partial;
         long bytes;
@@ -41,6 +41,7 @@ public final class AudioDownloads extends BroadcastReceiver {
         Item(String key, JSONObject row) {
             this.key = key;
             title = row.optString("title");
+            ext=row.optString("ext").matches("m4a|aac")?row.optString("ext"):"mp3";
             tree = row.optString("tree");
             id = row.optLong("id");
             state = row.optString("state", WAITING);
@@ -51,7 +52,7 @@ public final class AudioDownloads extends BroadcastReceiver {
 
         boolean save(SharedPreferences storage) {
             try {
-                JSONObject row = new JSONObject().put("title",title).put("tree",tree).put("id",id)
+                JSONObject row = new JSONObject().put("title",title).put("ext",ext).put("tree",tree).put("id",id)
                         .put("state",state).put("uri",uri).put("partial",partial).put("bytes",bytes);
                 return storage.edit().putString(key,row.toString()).commit();
             } catch (JSONException invalid) { return false; }
@@ -60,7 +61,7 @@ public final class AudioDownloads extends BroadcastReceiver {
         File file(Context context) throws IOException {
             File dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
             if (dir == null || !key.matches(PREFIX + "[0-9]+")) throw new IOException();
-            return new File(dir,key.substring(PREFIX.length()) + ".mp3");
+            return new File(dir,key.substring(PREFIX.length()) + "." + ext);
         }
     }
 
@@ -76,7 +77,18 @@ public final class AudioDownloads extends BroadcastReceiver {
     }
 
     static synchronized String enqueue(Context context, Track track, String title, boolean mobile) {
-        String number = Uri.parse(track.sourceUri).getLastPathSegment();
+        boolean web=WebBooks.episode(track.sourceUri);
+        String source=track.sourceUri;
+        String number=Uri.parse(source).getLastPathSegment();
+        if(web){
+            try{
+                number="9"+new java.math.BigInteger(Covers.cacheKey(source),16).toString();
+                source=WebBooks.resolve(source);
+                if(source.toLowerCase(java.util.Locale.ROOT).matches(".*[.]m3u8(?:[?#].*)?"))return "此集为分段音频，仅支持在线播放";
+            }catch(IOException e){return "无法获取音频，"+e.getMessage();}
+        }
+        String path=Uri.parse(source).getPath();
+        String ext=path!=null&&path.endsWith(".m4a")?"m4a":path!=null&&path.endsWith(".aac")?"aac":"mp3";
         if (number == null || !number.matches("[0-9]+")) return "音频地址无效";
         SharedPreferences storage = prefs(context);
         String key = PREFIX + number;
@@ -95,15 +107,16 @@ public final class AudioDownloads extends BroadcastReceiver {
                     manager.remove(old.id);
                 } else return "已加入下载，请查看下载页";
             }
-            String filename = number + ".mp3";
+            String filename = number + "." + ext;
             File dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
             if (dir == null || new File(dir,filename).exists()) return "文件已存在或存储不可用";
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(track.sourceUri))
-                    .setTitle(title).addRequestHeader("Referer",Catalog275.HOST+"/book.html")
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(source))
+                    .setTitle(title).addRequestHeader("Referer",web?WebBooks.referer(track.sourceUri):Catalog275.HOST+"/book.html")
+                    .addRequestHeader("User-Agent",Catalog275.UA)
                     .setAllowedOverMetered(mobile)
                     .setDestinationInExternalFilesDir(context,Environment.DIRECTORY_MUSIC,filename);
             long id = manager.enqueue(request);
-            Item item = new Item(key,new JSONObject().put("title",title).put("tree",tree).put("id",id));
+            Item item = new Item(key,new JSONObject().put("title",title).put("ext",ext).put("tree",tree).put("id",id));
             if (!item.save(storage)) {
                 manager.remove(id);
                 return "无法保存下载任务";
@@ -184,7 +197,7 @@ public final class AudioDownloads extends BroadcastReceiver {
             String name = item.title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_");
             name = name.substring(0,name.offsetByCodePoints(0,Math.min(55,name.codePointCount(0,name.length()))));
             Uri output = DocumentsContract.createDocument(resolver,folder(Uri.parse(item.tree)),
-                    "audio/mpeg",name + " - " + file.getName());
+                    item.ext.equals("m4a")?"audio/mp4":item.ext.equals("aac")?"audio/aac":"audio/mpeg",name + " - " + file.getName());
             if (output == null) throw new IOException();
             item.partial = output.toString();
             if (!item.save(storage)) throw new IOException();

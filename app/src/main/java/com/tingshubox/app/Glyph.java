@@ -31,8 +31,11 @@ final class Glyph extends View {
         c.drawPath(path,pen);
     }
     @Override protected void onDraw(Canvas c) {
-        float s=Math.min(Math.min(getWidth(),getHeight())/24f,getResources().getDisplayMetrics().density);
-        c.translate(getWidth()/2f-12*s,getHeight()/2f-12*s);
+        int w=getWidth()-getPaddingLeft()-getPaddingRight();
+        int h=getHeight()-getPaddingTop()-getPaddingBottom();
+        if(w<=0||h<=0)return;
+        float s=Math.min(Math.min(w,h)/24f,getResources().getDisplayMetrics().density);
+        c.translate(getPaddingLeft()+w/2f-12*s,getPaddingTop()+h/2f-12*s);
         c.scale(s,s);
         pen.setStyle(Paint.Style.STROKE);
         switch(icon) {

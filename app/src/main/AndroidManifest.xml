@@ -8,6 +8,7 @@
         android:label="听书盒子"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/TingShuTheme">
         <activity

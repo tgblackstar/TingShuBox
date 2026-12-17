@@ -5,14 +5,15 @@ plugins {
 android {
     namespace 'com.tingshubox.app'
     compileSdk 35
+    buildToolsVersion "35.0.0"
     buildFeatures { buildConfig true }
     defaultConfig {
         // Keep the release ID and signing certificate stable across updates.
         applicationId 'com.tingshubox.app.stable'
         minSdk 26
         targetSdk 35
-        versionCode 21
-        versionName '0.4.11'
+        versionCode 56
+        versionName '0.4.46'
     }
     buildTypes {
         release { minifyEnabled false }
@@ -29,6 +30,7 @@ android {
 }
 dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.work:work-runtime:2.9.1'
     implementation 'androidx.media3:media3-common:1.5.1'
     implementation 'androidx.media3:media3-datasource:1.5.1'

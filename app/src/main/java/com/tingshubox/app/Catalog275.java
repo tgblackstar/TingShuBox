@@ -12,6 +12,19 @@ import java.util.*;
 final class Catalog275 {
     static final String HOST = "https://m.i275.com";
     static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+    static String albumUrl(Book book,int number){
+        String base=HOST+"/book.html";
+        if(book==null||book.web||!book.available())return base;
+        String cover=book.cover.trim();
+        if(cover.startsWith("//"))cover="https:"+cover;
+        if(cover.startsWith("http://"))cover="https://"+cover.substring(7);
+        if(!cover.startsWith("/")&&!cover.startsWith("https://"))cover="";
+        return base+"?id="+book.id.substring(6)+"&title="+BookSource.encode(book.title)
+                +"&cover="+BookSource.encode(cover)+"&teller="+BookSource.encode(book.teller)
+                +"&author="+BookSource.encode(book.author)+(book.count>0?"&count="+book.count:"")
+                +(number>0?"&no="+number:"");
+    }
+
     interface Fetch { JSONObject read(String path, String referer) throws Exception; }
     interface Progress { void display(int count, int total); }
     private final Fetch fetch;
@@ -97,6 +110,7 @@ final class Catalog275 {
     // Read only the two edge chapters for dates. Play totals require all chapter counts.
     BookStats details(Book book,BookStats previous,boolean withPlays) throws Exception {
         BookStats result=new BookStats(previous.json());
+        if(book.web){result.last=book.siteDate;result.official=book.siteState;return result;}
         if(withPlays){
             result.collect(tracks(book,null));
             return result;
@@ -123,6 +137,11 @@ final class Catalog275 {
     }
 
     int count(Book book) throws Exception {
+        if(book.web){
+            List<Track> tracks=WebBooks.chapters(book);
+            if(tracks instanceof SiteTracks.Partial)throw new IOException("未取得完整目录");
+            return tracks.size();
+        }
         if (!book.available()) throw new IOException("没有可用目录");
         String id = book.id.substring(6);
         int count = fetch.read("/api/albums/" + id + "/tracks?user_id=-1&page=1&page_size=1",
@@ -179,6 +198,7 @@ final class Catalog275 {
     }
 
     List<Track> tracks(Book book, Progress progress) throws Exception {
+        if(book.web)return WebBooks.chapters(book);
         if (!book.available()) throw new IOException("此版本暂无公开目录，请选择标有「打开听」的版本");
         String album = book.id.substring(6);
         List<Track> tracks = new ArrayList<>();

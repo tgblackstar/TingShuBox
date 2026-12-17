@@ -38,6 +38,7 @@ final class Topics {
             if(storytelling!=isStory(book))return false;
             if(all())return true;
             if (unclassified()) {
+                if(book.web&&!book.genre.isEmpty())return false;
                 for(Topic topic:ALL) {
                     if(text.contains(topic.label))return false;
                     for(String word:topic.terms) if(text.contains(word))return false;
@@ -55,9 +56,9 @@ final class Topics {
         }
         List<Book> local(Collection<Book> books,int part) {
             List<Book> result=filter(books);
-            if(!all()&&!unclassified()){
+            if(!all()&&!unclassified()&&!label.equals("其他评书")){
                 String word=terms[part];
-                result.removeIf(b->!(b.title+" "+b.teller+" "+b.author).contains(word));
+                result.removeIf(b->!b.genre.equals(label)&&!(b.title+" "+b.teller+" "+b.author).contains(word));
             }
             return result;
         }
@@ -95,6 +96,7 @@ final class Topics {
         new Topic(false, "教育培训", "教育", "学习", "培训"),
         new Topic(false, "时尚生活", "生活", "美食", "旅行"),
         new Topic(false, "童话寓言", "童话", "寓言", "儿童故事"),
+        new Topic(false, "网游竞技","网游","电竞"),
         new Topic(false, "未分类"),
         new Topic(false, "悬疑灵异", "悬疑灵异", "悬疑", "灵异"),
         new Topic(false, "都市现代", "都市", "现代"),

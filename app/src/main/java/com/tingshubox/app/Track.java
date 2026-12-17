@@ -7,6 +7,7 @@ public final class Track {
     public final String title;
     public final String sourceUri;
 
+    final String[] streams;
     public final int seconds;
     final long playCount;
     final String created;
@@ -18,7 +19,8 @@ public final class Track {
     public Track(int number, String title, String sourceUri, int seconds) {
         this(number,title,sourceUri,seconds,-1,"");
     }
-    private Track(int number,String title,String sourceUri,int seconds,long plays,String created) {
+    private Track(int number,String title,String sourceUri,int seconds,long plays,String created,String... streams) {
+        this.streams=streams;
         this.playCount=plays;
         this.created=created;
         this.seconds = seconds;
@@ -33,6 +35,7 @@ public final class Track {
         String title = item.optString("title", "");
         if (title.isEmpty()) title = "第" + number + "集";
         return new Track(number, title, Catalog275.HOST + "/api/audio/" + item.optLong("id"), item.optInt("duration"),
-                item.optLong("play_count",-1),item.optString("created_at",""));
+                item.optLong("play_count",-1),item.optString("created_at",""),
+                AlbumData.alternate(item.optString("audio_url2")),AlbumData.alternate(item.optString("audio_url")));
     }
 }

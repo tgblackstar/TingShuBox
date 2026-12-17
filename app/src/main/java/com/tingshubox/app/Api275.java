@@ -55,7 +55,7 @@ public class Api275 {
         submit(() -> catalog.rank(popular), cb);
     }
     public void expandedRank(boolean popular, Callback<Catalog275.Results> cb) {
-        submit(() -> catalog.rank(popular,100), cb);
+        submit(() -> catalog.rank(popular,20), cb);
     }
     public void checkSubscriptions(List<Book> books, Callback<java.util.Map<String,Integer>> cb) {
         submit(() -> {
@@ -86,7 +86,7 @@ public class Api275 {
 
         int token = generation + 1;
         submit(() -> {
-            if (preview != null && book.count > PREVIEW_SIZE) {
+            if (!book.web && preview != null && book.count > PREVIEW_SIZE) {
                 List<Track> first = catalog.preview(book,PREVIEW_SIZE);
                 if (!first.isEmpty()) {
                     main.post(() -> { if (generation == token) preview.accept(first); });
@@ -95,7 +95,7 @@ public class Api275 {
             return catalog.tracks(book,null);
         }, new Callback<List<Track>>() {
             public void onSuccess(List<Track> tracks) {
-                trackCache.put(book.id,new CachedTracks(book,tracks));
+                if(!(tracks instanceof SiteTracks.Partial))trackCache.put(book.id,new CachedTracks(book,tracks));
                 cb.onSuccess(tracks);
             }
             public void onError(String message) { cb.onError(message); }

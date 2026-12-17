@@ -21,6 +21,10 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=31)
 public class CoverTest {
+    @org.junit.Before public void fixtures(){
+        var prefs=RuntimeEnvironment.getApplication().getSharedPreferences("tingbox_library",0);
+        for(BookSource site:BookSource.values())site.set(prefs,true);
+    }
     private static Book book(String id) {
         return new Book("album:"+id,"书"+id,"","","https://example.org/"+id+".png",1);
     }
@@ -65,7 +69,7 @@ public class CoverTest {
                 }
                 until(() -> requests.get()==6);
                 Book cached = book("local");
-                File dir = new File(a.getCacheDir(),"covers");
+                File dir = new File(a.getNoBackupFilesDir(),"covers");
                 dir.mkdirs();
                 java.nio.file.Files.write(new File(dir,Covers.cacheKey(cached.cover)+".img").toPath(),bytes);
                 FrameLayout view = covers.create(a,2,12);
@@ -133,16 +137,16 @@ public class CoverTest {
                 for (int i=0;i<140;i++) rows.add(book("row"+i));
                 // The viewport ends two rows before the end of the published page.
                 covers.prefetch(rows.subList(0,100),rows.subList(100,140),93,98,false,false);
-                until(() -> urls.size()==10);
-                for (int i=98;i<108;i++) assertTrue(urls.contains("/row"+i+".png"));
+                until(() -> urls.size()==30);
+                for (int i=98;i<128;i++) assertTrue(urls.contains("/row"+i+".png"));
                 covers.prefetch(rows.subList(0,120),rows.subList(120,140),93,98,false,true);
-                until(() -> urls.size()==15);
-                assertTrue(urls.contains("/row112.png"));
-                assertFalse(urls.contains("/row113.png"));
+                until(() -> urls.size()==42);
+                assertTrue(urls.contains("/row139.png"));
+                assertFalse(urls.contains("/row92.png"));
                 covers.prefetch(rows,93,98,true);
-                until(() -> urls.size()==25);
-                for (int i=83;i<93;i++) assertTrue(urls.contains("/row"+i+".png"));
-                assertEquals(25,requests.get());
+                until(() -> urls.size()==72);
+                for (int i=63;i<93;i++) assertTrue(urls.contains("/row"+i+".png"));
+                assertEquals(72,requests.get());
             } finally { covers.close(); }
         }
     }
@@ -197,7 +201,7 @@ public class CoverTest {
         try (var activity = Robolectric.buildActivity(Activity.class)) {
             Activity a = activity.setup().get();
             Book item = book("persist");
-            File file = new File(new File(a.getCacheDir(),"covers"),Covers.cacheKey(item.cover)+".img");
+            File file = new File(new File(a.getNoBackupFilesDir(),"covers"),Covers.cacheKey(item.cover)+".img");
             Covers first = new Covers(a,client);
             try {
                 first.prefetch(List.of(book("before"),item),0,1,false);
@@ -244,7 +248,7 @@ public class CoverTest {
                     int available = Math.min(rows.size(),boundary+20);
                     covers.prefetch(rows.subList(0,boundary),rows.subList(boundary,available),
                             first,first+5,false,true);
-                    int expected = Math.min(rows.size(),first+20);
+                    int expected = Math.min(available,first+55);
                     until(() -> requests.get()>=expected && Arrays.stream(cells)
                             .allMatch(cell -> cell.getChildAt(0).getVisibility()==View.INVISIBLE));
                     assertEquals("Unexpected repeat at row "+first,expected,requests.get());
@@ -253,4 +257,115 @@ public class CoverTest {
             } finally { covers.close(); }
         }
     }
+
+    @Test public void disabledAndLegacyCoversUseLocalCopiesOnly() throws Exception {
+        try (var control=Robolectric.buildActivity(Activity.class)) {
+            Activity a=control.setup().get();
+            var prefs=a.getSharedPreferences("tingbox_library",0);
+            Covers covers=new Covers(a);
+            try{
+                FrameLayout frame=covers.create(a,8,12);
+                Book novel=new Book("web:"+BookSource.LE.home()+"book/A/","作品","","",BookSource.LE.home()+"cover.jpg",1);
+                covers.bind(frame,novel);assertEquals(novel.cover,frame.getTag());
+                BookSource.LE.set(prefs,false);
+                covers.bind(frame,novel);assertEquals("asset:"+Covers.cacheKey(novel.cover),frame.getTag());
+                Book saved=new Book("web:"+WebBooks.J+"/pingshu/118123.html","作品","","","https://www.pingshu5.net/uploads/test.jpg",1);
+                covers.bind(frame,saved);assertEquals("asset:"+Covers.cacheKey(saved.cover),frame.getTag());
+                Book removed=new Book("web:https://www.pingshu5.net/pbook/1.html","旧作品","","",saved.cover,1);
+                covers.bind(frame,removed);assertEquals("",frame.getTag());assertFalse(removed.available());
+            }finally{covers.close();prefs.edit().remove(BookSource.LE.key).commit();}
+        }
+    }
+
+    @Test public void threeSitesRetryWithMatchingEditionAndReferrer()throws Exception{
+        byte[] bytes=png();
+        try(var ctl=Robolectric.buildActivity(Activity.class)){
+            Activity a=ctl.setup().get();
+            LinearLayout list=new LinearLayout(a);a.setContentView(list);
+            for(BookSource site:java.util.List.of(BookSource.SY,BookSource.LE,BookSource.JZ)){
+                String base=site.home();
+                String art=site==BookSource.SY?"https://img2.kuwo.cn/":base;
+                String page=base+"book/Example/";
+                AtomicInteger calls=new AtomicInteger();
+                java.util.List<Request> requests=new java.util.concurrent.CopyOnWriteArrayList<>();
+                Covers c=new Covers(a,new OkHttpClient.Builder().addInterceptor(chain->{
+                    requests.add(chain.request());
+                    return calls.getAndIncrement()==0?reply(chain,bytes).newBuilder().code(404).build():reply(chain,bytes);
+                }).build());
+                try{
+                    Book first=new Book("web:"+page,"作品","","",art+"old-cover.jpg",1);
+                    Book changed=new Book(first.id,"","","",art+"new-cover.jpg",0);
+                    FrameLayout view=c.create(a,3,11);list.addView(view);
+                    c.bind(view,CardDetails.merge(first,changed));
+                    until(()->view.getChildAt(0).getVisibility()==View.INVISIBLE);
+                    assertEquals(2,calls.get());
+                    assertEquals(site==BookSource.SY?null:base,requests.get(0).header("Referer"));
+                    assertEquals(art+"old-cover.jpg",requests.get(1).url().toString());
+                }finally{c.close();}
+            }
+        }
+    }
+    @Test public void bundledWebArtworkNeedsNoNetwork() throws Exception {
+        try(var ctl=Robolectric.buildActivity(Activity.class)){
+            Activity a=ctl.setup().get();
+            AtomicInteger calls=new AtomicInteger();
+            Covers c=new Covers(a,new OkHttpClient.Builder().addInterceptor(chain->{calls.incrementAndGet();throw new IOException();}).build());
+            try{
+                LinearLayout list=new LinearLayout(a);a.setContentView(list);
+                for(Book b:java.util.List.of(
+                    new Book("web:https://m.shuyinfm.com/album-8-126560.html","测试","","","https://img4.kuwo.cn/star/albumcover/500/s4s85/3/1344182270.png",0))){
+                    FrameLayout frame=c.create(a,4,10);list.addView(frame);c.bind(frame,b);
+                    until(()->frame.getChildAt(0).getVisibility()==View.INVISIBLE);
+                }
+                assertEquals(0,calls.get());
+            }finally{c.close();}
+        }
+    }
+
+
+    @Test public void missingOrExpiredCoverMatchesOnlyTheSameBook()throws Exception {
+        try(var ctl=Robolectric.buildActivity(Activity.class)){
+            Activity a=ctl.setup().get();
+            AtomicInteger count=new AtomicInteger();
+            Covers covers=new Covers(a,new OkHttpClient.Builder().addInterceptor(c->{
+                count.incrementAndGet();throw new IOException("offline");
+            }).build());
+            LinearLayout list=new LinearLayout(a);a.setContentView(list);
+            try{
+                for(String album:List.of("https://m.shuyinfm.com/album-8-126560.html")){
+                    FrameLayout frame=covers.create(a,4,10);list.addView(frame);
+                    for(String link:List.of("", "/changed-image-2026.png")){
+                        Book b=new Book("web:"+album,"书名","","",link,0);
+                        covers.bind(frame,b);
+                        until(()->frame.getChildAt(0).getVisibility()==View.INVISIBLE);
+                        assertNotNull(((android.widget.ImageView)frame.getChildAt(1)).getDrawable());
+                    }
+                }
+                assertEquals(0,count.get());
+            }finally{covers.close();}
+        }
+    }
+    @Test public void successfulCoverSurvivesChangedLinkAfterRestart()throws Exception{
+        byte[] data=png();
+        try(var ctl=Robolectric.buildActivity(Activity.class)){
+            Activity a=ctl.setup().get();
+            AtomicInteger count=new AtomicInteger();
+            OkHttpClient client=new OkHttpClient.Builder().addInterceptor(c->{count.incrementAndGet();return reply(c,data);}).build();
+            LinearLayout list=new LinearLayout(a);a.setContentView(list);
+            for(BookSource site:List.of(BookSource.JZ,BookSource.LE)){
+                String id="web:"+site.home()+"book/cover-test.html";
+                for(String link:List.of("/art/one.jpg","")){
+                    Covers cache=new Covers(a,client);
+                    FrameLayout frame=cache.create(a,4,10);list.addView(frame);
+                    try{
+                        cache.bind(frame,new Book(id,"封面测试","","",link,10));
+                        until(()->frame.getChildAt(0).getVisibility()==View.INVISIBLE);
+                        until(()->a.getSharedPreferences("album_cover_index",0).contains(Covers.cacheKey(id)));
+                    }finally{cache.close();list.removeView(frame);}
+                }
+            }
+            assertEquals(2,count.get());
+        }
+    }
+
 }

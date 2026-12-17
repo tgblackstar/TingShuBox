@@ -10,6 +10,33 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=31)
 public class StoryTest {
+    @Test public void unseenWorkPromotedAfterAutomaticLookup() throws Exception {
+        var app=org.robolectric.RuntimeEnvironment.getApplication();
+        var prefs=app.getSharedPreferences("autoLookup",0);
+        var main=android.os.Looper.getMainLooper();
+        var looper=org.robolectric.Shadows.shadowOf(main);
+        var handler=new android.os.Handler(main);
+        Book shortOne=new Book("album:500011","北海旧闻 | 悬疑","甲","","",390);
+        List<Book> feed=new ArrayList<>(),pending=new ArrayList<>();
+        HomeEditions home=new HomeEditions(b->b,b->b.count,(b,n)->Discovery.onHome(b,1,n));
+        home.merge(feed,pending,List.of(shortOne));
+        feed.addAll(pending);pending.clear();
+        assertEquals(1,feed.size());
+        Catalog275 api=new Catalog275((path,ref)->new JSONObject(
+            "{data:{items:[{album_id:500012,title:'北海旧闻（乙演播）',extracted:true,count:4130},"
+            +"{album_id:500013,title:'北海旧闻外传',extracted:true,count:9000},"
+            +"{album_id:500014,title:'北海旧闻',extracted:false,count:8000}]}}"));
+        EditionIndex index=new EditionIndex(prefs,prefs,handler,api,rows->home.merge(feed,pending,rows));
+        try{
+            index.window(feed,0,1);
+            looper.idleFor(java.time.Duration.ofMillis(900));
+            for(int i=0;i<100&&index.forBook(shortOne).isEmpty();i++){Thread.sleep(10);looper.idle();}
+            assertEquals(1,index.forBook(shortOne).size());
+            assertEquals(1,feed.size());assertTrue(pending.isEmpty());
+            assertEquals("album:500012",feed.get(0).id);assertEquals(4130,feed.get(0).count);
+        }finally{index.close();}
+    }
+
     @Test public void storyMarkersAreExclusiveAcrossEveryTopic() {
         Book byGenre=new Book("album:1","三国","","","",1);
         byGenre.genre="传统评书";
