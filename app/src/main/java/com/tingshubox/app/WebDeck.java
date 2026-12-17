@@ -6,12 +6,20 @@ import android.webkit.*;
 import java.io.*;
 import java.util.concurrent.*;
 import org.json.*;
+import androidx.media3.common.*;
+import androidx.media3.exoplayer.ExoPlayer;
 
 /** One hidden browser per selected track. Only fixed media commands, no Java bridge. */
 final class WebDeck {
     final Handler main=new Handler(Looper.getMainLooper());
     final Runnable changed,complete;
     private WebView view;
+    String diagnostics="";
+    private String chapter="",waitReason="网页未能播放本集";
+    private ExoPlayer decoder;
+    private Context context;
+    private ExecutorService worker;
+    private long badSince,progressAt,lastTime=-1;
     private String resourceError="";
     private Future<?> task;
     private boolean closed,paused;
@@ -39,6 +47,8 @@ final class WebDeck {
         return SiteBrowser.mobile(site,url);
     }
     void start(Context context,ExecutorService pool,Book b,Track t,long offset){
+        this.context=context.getApplicationContext();
+        this.worker=pool;
         seek=position=Math.max(0,offset);
         duration=t.seconds*1000L;
         BookSource site=BookSource.of(b);
@@ -54,11 +64,16 @@ final class WebDeck {
     private void open(Context c,BookSource site,Book b,Track t,String url,boolean direct){
         if(closed)return;
         try{
+            if(site==BookSource.LIAN){
+                if(!LianPage.chapter(url)){fail("章节地址无效");return;}
+                chapter=url;
+            }
             view=new WebView(c.getApplicationContext());
             SiteBrowser.configure(view,site,true);
             view.setWebViewClient(new WebViewClient(){
                 @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
                     String target=r.getUrl().toString();
+                    if(site==BookSource.LIAN&&r.isForMainFrame())return !LianPage.same(url,target);
                     if(!site.allowsPage(target))return true;
                     if(!r.isForMainFrame())return false;
                     return site!=BookSource.LIAN||!url.equals(SiteBrowser.mobile(site,target));
@@ -70,12 +85,13 @@ final class WebDeck {
                     problem(r,"返回 "+e.getStatusCode());
                 }
                 private void problem(WebResourceRequest r,String why){
+                    if(closed||view==null)return;
                     String msg=SiteBrowser.failure(site,r,why);
                     if(r.isForMainFrame())fail(msg);
                     else if(!msg.isEmpty())resourceError=msg;
                 }
                 @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail d){
-                    fail("网页播放器已退出");return true;
+                    if(w==view){view=null;w.destroy();fail("网页播放器已退出");}return true;
                 }
             });
             if(direct){
@@ -128,22 +144,130 @@ final class WebDeck {
               Math.round(a.duration*1000),a.readyState];
         })()
         """;
+    boolean recovering(){return decoder!=null;}
+    void settings(float rate,float vol){
+        speed=rate;volume=vol;
+        if(decoder!=null){decoder.setPlaybackSpeed(rate);decoder.setVolume(vol);}
+    }
+    // The selected page has supplied a public HTTPS URL, but HTML5 could not decode it.
+    // Release that WebView first. This single-track decoder never replaces the user's queue.
+    private void recover(String url){
+        revision++;main.removeCallbacksAndMessages(null);
+        destroyView();
+        playing=false;
+        diagnostics+="\n已切换本集解码器";
+        try{
+            decoder=new ExoPlayer.Builder(context).build();
+            decoder.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),true);
+            settings(speed,volume);
+            decoder.addListener(new Player.Listener(){
+                @Override public void onPlayerError(PlaybackException e){
+                    main.post(()->fail("网页音频 · "+PlaybackIssue.describe(e)));
+                }
+                @Override public void onPlaybackStateChanged(int state){
+                    if(state==Player.STATE_ENDED)main.post(()->{
+                        if(closed)return;
+                        ended=true;position=0;close();complete.run();
+                    });
+                }
+                @Override public void onIsPlayingChanged(boolean now){
+                    if(closed)return;
+                    playing=now;changed.run();
+                }
+                @Override public void onPlayWhenReadyChanged(boolean ready,int reason){
+                    if(!ready&&!closed&&!paused&&reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS){
+                        paused=true;playing=false;changed.run();
+                    }
+                }
+            });
+            MediaItem item=MediaItem.fromUri(chapter);
+            decoder.setMediaSource(new ChapterSource(item,worker,ignored->new SiteTracks.Stream(url,chapter)),position);
+            decoder.prepare();decoder.play();changed.run();
+            progressAt=SystemClock.elapsedRealtime();
+            main.post(sampleDecoder);
+        }catch(RuntimeException e){fail("网页音频解码器启动失败");}
+    }
+    private final Runnable sampleDecoder=new Runnable(){
+        public void run(){
+            if(decoder==null||closed||paused)return;
+            long now=SystemClock.elapsedRealtime(),ms=decoder.getCurrentPosition();
+            if(ms!=position)progressAt=now;
+            if(now-progressAt>30000){fail("网页音频缓冲超时");return;}
+            position=Math.max(0,ms);
+            if(decoder.getDuration()>0)duration=decoder.getDuration();
+            main.postDelayed(this,500);
+        }
+    };
+    private void pollLian(int token){
+        if(!LianPage.same(chapter,view.getUrl())){
+            waitReason="未到达所选章节";
+            main.postDelayed(this::poll,350);return;
+        }
+        view.evaluateJavascript(LianPage.script(chapter,LianPage.HIDDEN,speed,volume,seek,resourceError.isEmpty()),raw->{
+            if(!active()||token!=revision||view==null)return;
+            if(!LianPage.same(chapter,view.getUrl())){fail("页面已离开所选章节");return;}
+            long now=SystemClock.elapsedRealtime();
+            try{
+                JSONArray s=new JSONArray(raw);
+                int code=s.optInt(0);
+                diagnostics=LianPage.detail(s);
+                waitReason=LianPage.reason(s);
+                if(code==2){ended=true;position=0;close();complete.run();return;}
+                if(code==3){pause();changed.run();return;}
+                if(code==-5||code==-7||code==-4){fail(LianPage.reason(s));return;}
+                if(code==-1){
+                    if(badSince==0)badSince=now;
+                    if(now-badSince>=7000){
+                        String src=LianPage.media(chapter,s);
+                        if(resourceError.isEmpty()&&!src.isEmpty()&&(s.optInt(5)==4||s.optInt(5)==3)){
+                            recover(src);return;
+                        }
+                        fail(resourceError.isEmpty()?LianPage.reason(s):resourceError);return;
+                    }
+                }else badSince=0;
+                if(code>=0&&s.optInt(3)>0){
+                    seek=-1;position=Math.max(0,s.optLong(1,position));
+                    if(s.optLong(2)>0)duration=s.optLong(2);
+                }
+                if(code==1&&lastTime>=0&&position>lastTime){
+                    resourceError="";deadline=now+25000;
+                    if(!playing){main.removeCallbacksAndMessages(null);playing=true;changed.run();}
+                }else if(code!=1&&playing){playing=false;changed.run();}
+                lastTime=code==1?position:-1;
+                if(now>=deadline-500&&code!=1){
+                    fail(resourceError.isEmpty()?LianPage.reason(s):resourceError);return;
+                }
+                if(!resourceError.isEmpty()&&!playing)deadline=Math.min(deadline,now+12000);
+            }catch(JSONException ignored){diagnostics="等待网页播放器响应";}
+            if(active()&&token==revision)main.postDelayed(this::poll,playing?600:350);
+        });
+    }
     void pause(){
+        if(decoder!=null){
+            paused=true;playing=false;main.removeCallbacks(sampleDecoder);
+            position=decoder.getCurrentPosition();decoder.pause();return;
+        }
         if(!playing||view==null){close();return;}
         paused=true;playing=false;revision++;
         main.removeCallbacksAndMessages(null);
         view.evaluateJavascript("(()=>{const a=window.__tsbCurrent;if(a)a.pause()})()",null);
     }
     boolean resume(){
+        if(paused&&!closed&&decoder!=null){
+            paused=false;progressAt=SystemClock.elapsedRealtime();decoder.play();
+            main.removeCallbacks(sampleDecoder);main.post(sampleDecoder);return true;
+        }
         if(!paused||closed||view==null)return false;
         paused=false;deadline=SystemClock.elapsedRealtime()+25000;
         view.evaluateJavascript("(()=>{const a=window.__tsbCurrent;if(a)a.__started=false})()",null);
         poll();return true;
     }
     private void poll(){
-        if(!active())return;
-        if(SystemClock.elapsedRealtime()>deadline){fail(resourceError.isEmpty()?"网页未能播放本集":resourceError);return;}
+        if(!active()||view==null)return;
+        if(SystemClock.elapsedRealtime()>deadline){fail(resourceError.isEmpty()?waitReason:resourceError);return;}
         int token=revision;
+        if(!chapter.isEmpty()){pollLian(token);return;}
         String script="const rate="+speed+",vol="+volume+",seek="+seek+";";
         view.evaluateJavascript("(()=>{"+script+"return "+SCRIPT+"})()",raw->{
             if(!active())return;
@@ -170,6 +294,8 @@ final class WebDeck {
     }
     void seek(long ms){
         revision++;seek=position=Math.max(0,ms);
+        lastTime=-1;
+        if(decoder!=null){decoder.seekTo(position);progressAt=SystemClock.elapsedRealtime();return;}
         if(active()&&view!=null){main.removeCallbacksAndMessages(null);poll();}
     }
     boolean active(){return !closed&&!paused;}
@@ -181,6 +307,10 @@ final class WebDeck {
         if(closed)return;
         closed=true;playing=false;main.removeCallbacksAndMessages(null);
         if(task!=null)task.cancel(true);
+        if(decoder!=null){decoder.release();decoder=null;}
+        destroyView();
+    }
+    private void destroyView(){
         if(view!=null){
             WebView old=view;view=null;
             try{old.stopLoading();old.onPause();}catch(RuntimeException ignored){}

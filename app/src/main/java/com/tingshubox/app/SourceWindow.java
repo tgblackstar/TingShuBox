@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 
 /** Visible original page with per-site cookies. No native JavaScript bridge. */
 final class SourceWindow extends Dialog {
+    private final Activity host;
     private final BookSource site;
     private final WebView web;
     private final TextView tips;
@@ -19,7 +20,7 @@ final class SourceWindow extends Dialog {
     private final String start;
     private boolean challenge,closed,failed;
     private int serial;
-    private String issue="";
+    private String issue="",details="";
     private int dp(int n){return Math.round(n*getContext().getResources().getDisplayMetrics().density);}
     private TextView item(String title,Runnable action){
         TextView v=new TextView(getContext());
@@ -31,7 +32,7 @@ final class SourceWindow extends Dialog {
     SourceWindow(Activity host,BookSource site,String url,Executor worker,
                  Consumer<OnlineCatalog.Page> sync){
         super(host,android.R.style.Theme_Material_Light_NoActionBar);
-        this.site=site;this.start=url;this.worker=worker;this.onSync=sync;
+        this.host=host;this.site=site;this.start=url;this.worker=worker;this.onSync=sync;
         if(!site.allowsPage(start))throw new IllegalArgumentException();
         LinearLayout root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);root.setFitsSystemWindows(true);
@@ -74,7 +75,7 @@ final class SourceWindow extends Dialog {
                 return true;
             }
             @Override public void onPageStarted(WebView view,String url,Bitmap icon){
-                serial++;failed=false;issue="";
+                serial++;failed=false;issue="";details="";
                 if(!site.allowsPage(url)){view.stopLoading();return;}
                 if(site==BookSource.LIAN)view.getSettings().setMediaPlaybackRequiresUserGesture(!SiteBrowser.chapter(site,url));
                 note("正在打开 "+android.net.Uri.parse(url).getHost()+" …",null);
@@ -104,23 +105,42 @@ final class SourceWindow extends Dialog {
         String msg=SiteBrowser.failure(site,r,reason);
         if(msg.isEmpty())return;
         if(r.isForMainFrame())failed=true;
-        issue=msg;note(msg+"，点此重试",web::reload);
+        issue=msg;
+        String page=web.getUrl();
+        if(site==BookSource.LIAN&&LianPage.chapter(page))diagnostic(page,msg);
+        else note(msg+"，点此重试",web::reload);
+    }
+    private void diagnostic(String url,String reason){
+        note(reason+" · 点此查看诊断或重试",()->{
+            if(closed||!url.equals(web.getUrl()))return;
+            new AlertDialog.Builder(host).setTitle("恋听网 · 原站播放器")
+                .setMessage(reason+"\n"+details+"\n"+LianPage.version())
+                .setPositiveButton("重试",(d,i)->{if(!closed)SiteBrowser.load(web,site,url);})
+                .setNeutralButton("Chrome 对照",(d,i)->{dismiss();LianPage.compare(host,url);})
+                .setNegativeButton("关闭",null).show();
+        });
     }
     private void watch(int token,String url,int round){
         web.postDelayed(()->{
             if(stale(token,url))return;
-            web.evaluateJavascript("(()=>{const a=document.querySelector('audio#player,audio');return !a?-1:a.readyState>0?1:a.error?10+a.error.code:a.src?2:0})()",value->{
+            web.evaluateJavascript(LianPage.script(url,LianPage.VISIBLE,1,1,-1,issue.isEmpty()),value->{
                 if(stale(token,url))return;
-                if("1".equals(value)){if(!issue.isEmpty()){issue="";note(null,null);}return;}
-                if(round<5){watch(token,url,round+1);return;}
-                if(round<15)watch(token,url,round+1);
-                if(!issue.isEmpty())return;
-                int code=0;
-                try{code=Integer.parseInt(value);}catch(Exception ignored){}
-                issue=code==2?"音频尚未就绪":SiteBrowser.media(code-10);
-                note(issue+"，点此重试",web::reload);
+                try{
+                    JSONArray state=new JSONArray(value);
+                    details=LianPage.detail(state);
+                    int code=state.optInt(0);
+                    if(code==1){
+                        if(!issue.isEmpty()||round>=6){issue="";note(null,null);}
+                        if(round<20)watch(token,url,round+1);
+                        return;
+                    }
+                    if(code==-5)note("请在原站完成验证后重试",null);
+                    else if(!challenge&&(round>=6||code==-7)&&issue.isEmpty())
+                        diagnostic(url,LianPage.reason(state));
+                }catch(JSONException ignored){}
+                if(round<22)watch(token,url,round+1);
             });
-        },2000);
+        },round==0?350:1500);
     }
     private void note(String text,Runnable click){
         tips.setVisibility(text==null?View.GONE:View.VISIBLE);tips.setText(text);
@@ -155,6 +175,7 @@ final class SourceWindow extends Dialog {
                         CookieManager.getInstance().flush();
                         dismiss();onSync.accept(page);return;
                     }
+                    if(SiteBrowser.chapter(site,url))return;
                     if(!page.books.isEmpty())note("同步 "+page.books.size()+" 本到搜索结果",()->inspect(true));
                     else if(issue.isEmpty())note(null,null);
                 });

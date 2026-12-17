@@ -34,6 +34,8 @@ public final class PlaybackService extends Service {
     private final IBinder binder = new LocalBinder();
     private ExoPlayer player;
     private WebDeck web;
+    boolean webFailed(){return web!=null&&!web.error.isEmpty();}
+    String webDetails(){return web==null?"":web.diagnostics;}
     boolean webMode(){return web!=null;}
     boolean running(){return web!=null?web.active():showsPause(player);}
     boolean audible(){return web!=null?web.playing:player.isPlaying();}
@@ -43,7 +45,7 @@ public final class PlaybackService extends Service {
     String webStatus(){
         if(web==null)return "";
         if(!web.error.isEmpty())return web.error;
-        return web.ended?"已播完":web.playing?"网页播放":web.active()?"网页加载中":"已暂停";
+        return web.ended?"已播完":web.playing?(web.recovering()?"网页·兼容播放":"网页播放"):web.active()?(web.recovering()?"网页·兼容解码中":"网页加载中"):"已暂停";
     }
     void changeMode(Book target){
         if(count==0||book==null||!book.id.equals(target.id))return;
@@ -281,7 +283,7 @@ public final class PlaybackService extends Service {
     public int total() { return count; }
     public void configure(){
         speed=prefs.getFloat("speed"+albumId,prefs.getFloat("speed",1f));
-        if(web!=null){web.speed=speed;web.volume=prefs.getFloat("vol"+albumId,1f);}
+        if(web!=null){web.settings(speed,prefs.getFloat("vol"+albumId,1f));}
         player.setPlaybackParameters(new PlaybackParameters(speed));
         player.setVolume(prefs.getFloat("vol"+albumId,1f));
         player.setPauseAtEndOfMediaItems(!prefs.getBoolean("next"+albumId,true));
@@ -324,7 +326,7 @@ public final class PlaybackService extends Service {
         int found = -1;
         for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - speed) < .01f) found = i;
         speed = speeds[(found + 1) % speeds.length];
-        if(web!=null){web.speed=speed;web.volume=prefs.getFloat("vol"+albumId,1f);}
+        if(web!=null){web.settings(speed,prefs.getFloat("vol"+albumId,1f));}
         player.setPlaybackParameters(new PlaybackParameters(speed));
         prefs.edit().putFloat("speed"+albumId,speed).apply();return speed;
     }

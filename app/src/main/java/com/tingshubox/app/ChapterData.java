@@ -76,7 +76,7 @@ final class ChapterData extends BaseDataSource {
                 if(site==null||SiteTracks.safeMedia(referer,url).isEmpty())throw new IOException("无效媒体地址");
                 boolean same=site.allowsPage(url);
                 String root=URI.create(referer).resolve("/").toString();
-                Request.Builder req=new Request.Builder().url(url).header("User-Agent",OnlineCatalog.ua)
+                Request.Builder req=new Request.Builder().url(url).header("User-Agent",SiteBrowser.agent(site,OnlineCatalog.ua))
                     .header("Referer",same?referer:root).header("Accept","*/*").header("Accept-Encoding","identity");
                 if(range!=null)req.header("Range",range);
                 if(same){

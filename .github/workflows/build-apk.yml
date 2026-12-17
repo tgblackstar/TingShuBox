@@ -44,26 +44,29 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/covers"
           "$RUNNER_TEMP/covers/bin/pip" install --only-binary=:all: Pillow
           "$RUNNER_TEMP/covers/bin/python" app/cover_thumbnails.py
-      - name: Assemble separate test APK and unsigned stable APK
-        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
-      - name: Verify test APK
+      - name: Assemble stable APK for offline signing
         run: |
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk="app/build/outputs/apk/debug/app-debug.apk"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/aapt" dump badging "$apk" | grep "^package: name='com.tingshubox.app.stable.debug'"
-          sha256sum "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
-      - name: Upload test APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: TingShuBox-v${{ steps.app.outputs.version }}-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          gradle --no-daemon :app:assembleRelease
+          apk="app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep "^package: name='com.tingshubox.app.stable'"
+          sha256sum "$apk"
       - name: Upload unsigned release
         uses: actions/upload-artifact@v7
         with:
           name: TingShuBox-v${{ steps.app.outputs.version }}-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
+      # The offline cover test needs this public fixture. Only restore the exact original
+      # after the APK is built. If unavailable the regular tests still report the failure.
+      - name: Prepare public cover for offline tests
+        continue-on-error: true
+        run: |
+          url='https://img4.kuwo.cn/star/albumcover/500/s4s85/3/1344182270.png'
+          file="$RUNNER_TEMP/album-cover"
+          curl --proto '=https' -fsS --max-time 25 --retry 1 "$url" -o "$file"
+          echo "d8bf2057438f62e4fbe5b221a229bd293cf88a1eec7c8ff44acba7d83b38efbc  $file" | sha256sum -c -
+          key=$(printf %s "$url" | sha256sum | cut -d' ' -f1)
+          mkdir -p app/src/main/assets/artwork
+          cp "$file" "app/src/main/assets/artwork/$key"
       - name: Run UI tests
         run: gradle --no-daemon :app:testDebugUnitTest

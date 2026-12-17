@@ -250,6 +250,14 @@ final class SiteTracks {
         BookSource site=BookSource.fromUrl(ref);
         OnlineCatalog.Fetch fetch=u->OnlineCatalog.read(site,u,null);
         String page=chapter(ref,fetch);
+        // Use the selected mobile chapter directly. A separate desktop request could
+        // fail or time out before the page had a chance to populate its player.
+        if(site==BookSource.LIAN&&LianPage.chapter(page)&&!ref.contains(FILE)){
+            String target=LianPage.mobile(page);
+            String media=PageAudio.read(target);
+            if(media.isEmpty())throw new LianPage.Failure("网页未取得音频地址");
+            return new Stream(media,target);
+        }
         int index=ref.contains(FILE)?Integer.parseInt(ref.substring(ref.indexOf(FILE)+FILE.length())):0;
         String[] origin={page};
         String audio=direct(page,u->OnlineCatalog.read(site,u,null,u.equals(page)?site.home():page),index,origin);

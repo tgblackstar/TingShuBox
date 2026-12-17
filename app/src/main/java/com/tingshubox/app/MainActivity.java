@@ -2204,6 +2204,27 @@ public class MainActivity extends Activity {
         long s=Math.max(0,millis)/1000;
         return String.format(Locale.US,"%02d:%02d",s/60,s%60);
     }
+    private void lianFailure(Book book,Track track,boolean web,String reason){
+        if(playback==null||track==null||track!=playback.currentTrack())return;
+        String url=SiteTracks.original(track.sourceUri);
+        String mode=web?"隐藏网页":"原生播放器";
+        String detail=web?playback.webDetails():"";
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this)
+            .setTitle("恋听网 · "+mode)
+            .setMessage(book.shortTitle()+" · "+track.title+"\n"+reason+
+                (detail.isEmpty()?"":"\n"+detail)+"\n"+LianPage.version())
+            .setPositiveButton("重试本集",(d,i)->{
+                if(playback!=null&&track==playback.currentTrack()&&!playback.running())playback.toggle();
+            });
+        if(LianPage.chapter(url)){
+            dialog.setNegativeButton("原站试听",(d,i)->openSite(BookSource.LIAN,url,null))
+                .setNeutralButton("Chrome 对照",(d,i)->{
+                    if(playback!=null&&playback.running())playback.toggle();
+                    LianPage.compare(this,url);
+                });
+        }
+        dialog.show();
+    }
     private void updatePlayer(){
         if(playback==null||playback.total()==0||playback.currentBook()==null){
             playerCard.setVisibility(View.GONE);
@@ -2221,13 +2242,20 @@ public class MainActivity extends Activity {
         if(playback.webMode())title=playback.webStatus()+" · "+title;
         else if(p.getPlayerError()!=null)title=failed?PlaybackIssue.describe(p.getPlayerError()):"播放失败，点播放重试";
         else if(pause&&p.getPlaybackState()==Player.STATE_BUFFERING)title="缓冲中 · "+title;
-        timeLabel.setTextColor(failed?GREEN:SUB);
+        boolean diagnose=BookSource.of(b)==BookSource.LIAN&&(failed||playback.webFailed());
+        timeLabel.setTextColor(failed||diagnose?GREEN:SUB);
         timeLabel.setOnClickListener(failed?v->confirmOriginal(b,m!=null&&m.localConfiguration!=null?m.localConfiguration.uri.toString():null):null);
-        timeLabel.setClickable(failed);
+        if(diagnose){
+            Track track=playback.currentTrack();
+            boolean web=playback.webMode();
+            String reason=web?playback.webStatus():PlaybackIssue.describe(p.getPlayerError());
+            timeLabel.setOnClickListener(v->lianFailure(b,track,web,reason));
+        }
+        timeLabel.setClickable(failed||diagnose);
         nowTitle.setText(title);toggle.playing(pause);speed.setText(playback.speed()+"×");
         long pos=Math.max(0,playback.position()),d=Math.max(0,playback.duration());
         if(!seeking){
-            timeLabel.setText(failed?"尝试打开原站 ↗":asTime(pos)+" / "+asTime(d));
+            timeLabel.setText(diagnose?"播放诊断 · 重试本集":failed?"尝试打开原站 ↗":asTime(pos)+" / "+asTime(d));
             seekbar.setProgress(d==0?0:(int)Math.min(1000,pos*1000/d));
         }
         if(!lastMedia.equals(key)){

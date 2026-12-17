@@ -11,6 +11,7 @@ final class PlaybackIssue {
     static String describe(PlaybackException error){
         Throwable cause=error;
         for(int i=0;i<12&&cause!=null;i++,cause=cause.getCause()){
+            if(cause instanceof LianPage.Failure)return cause.getMessage();
             if(cause instanceof OnlineCatalog.Verify)return "书源需要验证";
             if(cause instanceof SocketTimeoutException)return "连接超时";
             if(cause instanceof UnknownHostException||cause instanceof ConnectException)return "音频连接失败";
