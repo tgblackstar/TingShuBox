@@ -31,7 +31,8 @@ public class CronetAudioTest {
             assertTrue(b.isDirect());
             if(reads++==0){
                 b.put(new byte[]{1,2,3,4});
-                body.events.onReadCompleted(this,null,b);
+                try{body.events.onReadCompleted(this,null,b);}
+                catch(Exception e){throw new AssertionError(e);}
             }else body.events.onSucceeded(this,null);
         }
     }
