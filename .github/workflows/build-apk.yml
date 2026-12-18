@@ -88,12 +88,14 @@ jobs:
           gradle-version: '8.9'
       - name: Start Android 12 emulator
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-31;default;x86_64'
-          echo no | avdmanager create avd -n stream -k 'system-images;android-31;default;x86_64'
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-31;google_apis_playstore;x86_64'
+          echo no | avdmanager create avd -n stream -k 'system-images;android-31;google_apis_playstore;x86_64'
           if [ ! -w /dev/kvm ]; then sudo chgrp "$(id -gn)" /dev/kvm; fi
           "$ANDROID_HOME/emulator/emulator" -avd stream -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-      - name: Check real Cronet range requests and playback on Android
+          adb shell input keyevent 82
+          adb shell pm path com.android.chrome
+      - name: Check Chrome launch and Cronet playback on Android
         run: gradle --no-daemon :app:connectedDebugAndroidTest
       - name: Summarize Android test results
         if: always()

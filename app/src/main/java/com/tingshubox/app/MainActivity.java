@@ -619,7 +619,10 @@ public class MainActivity extends Activity {
     private final Map<BookSource,TextView> sourceChips=new java.util.EnumMap<>(BookSource.class);
     private final Map<BookSource,String> verification=new java.util.EnumMap<>(BookSource.class);
     private final java.util.Set<String> directories=new java.util.HashSet<>();
-    private SourceWindow window;
+    private PendingIntent chromeSync;
+    private String syncAction;
+    private java.util.function.Consumer<String> syncPage;
+    private BookSource syncSite;
     private int lookupGeneration;
     private String nextDirectory="";
     private boolean directoryBusy,categorySelected;
@@ -629,32 +632,67 @@ public class MainActivity extends Activity {
         for(java.util.concurrent.Future<?> task:onlineTasks)task.cancel(true);
         onlineTasks.clear();sourcePool.purge();sourceChips.clear();directoryBusy=false;
     }
-    private void openSite(BookSource s,String url,java.util.function.Consumer<OnlineCatalog.Page> sync){
-        if(!s.enabled(prefs)){message("请先开启"+s.label);return;}
-        if(!s.allowsPage(url)){message("书源链接不正确");return;}
-        if(window!=null&&window.isShowing())window.dismiss();
-        if(playback!=null&&playback.running())playback.toggle();
+    private void clearChromeSync(){
+        if(chromeSync!=null)chromeSync.cancel();
+        chromeSync=null;syncAction=null;syncPage=null;syncSite=null;
+    }
+    private void openSite(BookSource site,String url,java.util.function.Consumer<String> sync){
+        if(!site.enabled(prefs)){message("请先开启"+site.label);return;}
+        String target=SourceWindow.target(site,url);
+        if(target.isEmpty()){message("书源链接不正确");return;}
+        clearChromeSync();
+        if(sync!=null){
+            // Chrome fills in the current page URL. Accept it once for this source only.
+            syncAction=getPackageName()+".SYNC."+java.util.UUID.randomUUID();
+            syncPage=sync;syncSite=site;
+            Intent back=new Intent(this,MainActivity.class).setAction(syncAction)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags=PendingIntent.FLAG_ONE_SHOT;
+            if(Build.VERSION.SDK_INT>=31)flags|=PendingIntent.FLAG_MUTABLE;
+            chromeSync=PendingIntent.getActivity(this,0,back,flags);
+        }
         hideKeyboard();
         try{
-            window=new SourceWindow(this,s,url,sourcePool,sync);
-            window.launch();
-        }catch(RuntimeException e){message("无法启动网页，请检查系统 WebView");}
+            SourceWindow.launch(this,target,chromeSync);
+        }catch(ActivityNotFoundException|SecurityException e){
+            clearChromeSync();
+            message("无法打开 Chrome，请安装或启用 Google Chrome");
+            return;
+        }
+        if(playback!=null&&playback.running())playback.toggle();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        if(syncAction==null||!syncAction.equals(intent.getAction()))return;
+        BookSource site=syncSite;
+        java.util.function.Consumer<String> action=syncPage;
+        clearChromeSync();
+        String url=SourceWindow.target(site,intent.getDataString());
+        if(url.isEmpty()||!site.enabled(prefs)){message("只能同步当前已启用书源的网页");return;}
+        action.accept(url);
     }
     private void sourcePage(BookSource source,String url){
         if(!fromSourceMenu||page!=Page.SEARCH||BookSource.named(lastQuery)!=source)return;
         int generation=lookupGeneration;
-        openSite(source,url,parsed->{
+        openSite(source,url,current->{
             if(page!=Page.SEARCH||lookupGeneration!=generation)return;
             verification.remove(source);
-            if(parsed.books.isEmpty())lookup(source,url,null,true);
-            else showOnline(source,parsed);
+            lookup(source,current,null,true);
         });
+    }
+    private void openBookSite(Book b){
+        BookSource site=BookSource.of(b);
+        if(site==null||!b.available())return;
+        String url=b.web?b.id.substring(4):Catalog275.albumUrl(b,0);
+        openSite(site,url,site.online()?ignored->{
+            if(page==Page.ALBUM&&selectedBook!=null&&selectedBook.id.equals(b.id))loadAlbum(b,false,true);
+        }:null);
     }
     private void sourceActions(){
         BookSource source=BookSource.named(lastQuery);
         if(source==null||!fromSourceMenu)return;
         if(!source.online()){
-            spotlight.addView(action("打开原站",GREEN,PALE,()->external(source.home())),gap(size(-2,36),12,5,8,2));
+            spotlight.addView(action("打开原站",GREEN,PALE,()->openSite(source,source.home(),null)),gap(size(-2,36),12,5,8,2));
             return;
         }
         HorizontalScrollView scroll=new HorizontalScrollView(this);
@@ -1753,6 +1791,12 @@ public class MainActivity extends Activity {
         TextView source=label(BookSource.credit(b),14,WHITE,false);
         source.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         bar.addView(source,gap(fill(44),4,0,6,0));
+        if(BookSource.of(b)!=null&&b.available()){
+            TextView chrome=action("Chrome ↗",WHITE,Color.TRANSPARENT,()->openBookSite(b));
+            chrome.setTextSize(13);chrome.setPadding(0,0,0,0);chrome.setSingleLine(true);
+            chrome.setContentDescription("用 Chrome 打开原站");
+            bar.addView(chrome,size(82,44));
+        }
         bar.addView(whiteIcon(Glyph.SHARE,"分享",()->share(b.title)),size(44,44));
         bar.addView(whiteIcon(Glyph.REFRESH,"刷新目录",()->loadAlbum(b,false,true)),size(44,44));
         layer.addView(bar,size(-1,44));
@@ -2059,10 +2103,6 @@ public class MainActivity extends Activity {
             }
         });
     }
-    private void external(String url){
-        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
-        catch(ActivityNotFoundException e){message("没有可用的浏览器");}
-    }
     private void offerOriginal(Book b,String reason){
         if(BookSource.of(b)==null){status(false,reason);return;}
         status(false,reason+"  ·  尝试打开原站 ↗");
@@ -2087,16 +2127,11 @@ public class MainActivity extends Activity {
             if(site.accepts(chapter)||(site==BookSource.STORY&&chapter.startsWith(WebBooks.J+"/")))url=chapter;
         }
         final String target=url;
-        boolean webPlayer=track!=null&&site.allowsPage(target);
-        new AlertDialog.Builder(this).setTitle(webPlayer?"在应用内用原站播放器试听？":"尝试打开原站？")
+        new AlertDialog.Builder(this).setTitle(track!=null?"用 Chrome 试听原站？":"用 Chrome 打开原站？")
             .setMessage(site.label+" · "+b.shortTitle()+"\n"+Uri.parse(target).getHost())
-            .setNegativeButton("取消",null).setPositiveButton(webPlayer?"网页播放":"打开原站",(d,i)->{
-                if(!site.enabled(prefs)){message("请先开启"+site.label);return;}
-                if(webPlayer)openSite(site,target,null);
-                else if(site.online())openSite(site,target,parsed->{
-                    if(page==Page.ALBUM&&selectedBook!=null&&selectedBook.id.equals(b.id))loadAlbum(b,false,true);
-                });
-                else external(target);
+            .setNegativeButton("取消",null).setPositiveButton("打开 Chrome",(d,i)->{
+                if(track==null)openBookSite(b);
+                else openSite(site,target,null);
             }).show();
     }
     private int chapterIndex(String uri){
@@ -2217,11 +2252,7 @@ public class MainActivity extends Activity {
                 if(playback!=null&&track==playback.currentTrack()&&!playback.running())playback.toggle();
             });
         if(LianPage.chapter(url)){
-            dialog.setNegativeButton("原站试听",(d,i)->openSite(BookSource.LIAN,url,null))
-                .setNeutralButton("Chrome 对照",(d,i)->{
-                    if(playback!=null&&playback.running())playback.toggle();
-                    LianPage.compare(this,url);
-                });
+            dialog.setNegativeButton("Chrome 原站试听",(d,i)->openSite(BookSource.LIAN,url,null));
         }
         dialog.show();
     }
@@ -2295,7 +2326,7 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();handler.post(ticker);
     }
     @Override protected void onStop(){
-        reopenHome=page==Page.HOME&&!isChangingConfigurations()&&(window==null||!window.isShowing());
+        reopenHome=page==Page.HOME&&!isChangingConfigurations();
         handler.postDelayed(suspendStock,30000);covers.pause(true);homeSites.pause();
         downloadPrefs.unregisterOnSharedPreferenceChangeListener(downloadListener);
         resetCoverWindow();
@@ -2333,7 +2364,7 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        if(window!=null&&window.isShowing())window.dismiss();
+        clearChromeSync();
         stopLookup();sourcePool.shutdownNow();editionIndex.close();homeSites.close();sites.close();fileTasks.shutdown();
         if(playback!=null&&playback.player()!=null)playback.player().removeListener(playbackUi);
         if(bound)unbindService(connection);

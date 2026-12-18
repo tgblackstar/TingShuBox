@@ -594,23 +594,28 @@ public class UiTest {
         }
     }
  }
- @Test public void websiteDialogsUseSelectedSource() throws Exception {
+ private Intent assertChrome(){
+    Intent intent=Shadows.shadowOf(a).getNextStartedActivity();
+    assertNotNull(intent);
+    assertEquals(Intent.ACTION_VIEW,intent.getAction());
+    assertEquals("com.android.chrome",intent.getPackage());
+    assertTrue(intent.hasExtra("android.support.customtabs.extra.SESSION"));
+    return intent;
+ }
+ @Test public void websiteTabsUseSelectedSource() throws Exception {
     try(var control=Robolectric.buildActivity(FixtureActivity.class)){
         a=control.setup().get();layout();awaitBundle();click("书源");layout();
         assertNotNull(find((View)f("root"),"随身听书 · 书源"));
         assertNull(find((View)f("root"),"起点有声网"));
         for(BookSource s:new BookSource[]{BookSource.T13,BookSource.LIAN,BookSource.YB,BookSource.TY,BookSource.YT}){
             click(s.label);layout();
-            assertTrue(f("window")==null||!((SourceWindow)f("window")).isShowing());click("原站 · 验证");
-            SourceWindow dialog=(SourceWindow)f("window");
-            assertTrue(s.label,dialog!=null&&dialog.isShowing());
-            assertNotNull(find(dialog.getWindow().getDecorView(),"同步"));
-            Field field=SourceWindow.class.getDeclaredField("web");field.setAccessible(true);
-            android.webkit.WebView web=(android.webkit.WebView)field.get(dialog);
-            assertTrue(s.label,s.accepts(web.getUrl()));
-            assertFalse(web.getSettings().getAllowFileAccess());
-            assertFalse(web.getSettings().getAllowContentAccess());
-            dialog.dismiss();layout();a.onBackPressed();layout();
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            click("原站 · 验证");
+            Intent intent=assertChrome();
+            assertTrue(s.label,s.accepts(intent.getDataString()));
+            assertNotNull(f("chromeSync"));
+            assertTrue(intent.hasExtra("android.support.customtabs.extra.MENU_ITEMS"));
+            layout();a.onBackPressed();layout();
         }
     }
  }
@@ -795,7 +800,7 @@ public class UiTest {
             assertEquals(site.label,"ALBUM",f("page").toString());
             assertNotNull(find((View)f("header"),"书源："+site.label));
             assertNull(find((View)f("root"),"原站"));
-            assertNull(f("window"));
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
         }
         Book book=new Book("web:https://m.ting55.com/book/701","斗破苍穹","","","",0);
         open.invoke(a,book,false);
@@ -803,22 +808,24 @@ public class UiTest {
         offer.invoke(a,book,"目录加载失败");layout();
         TextView link=(TextView)f("hint");
         assertTrue(link.getText().toString().contains("尝试打开原站"));
-        assertNull(f("window"));assertTrue(link.performClick());
+        assertNull(Shadows.shadowOf(a).getNextStartedActivity());assertTrue(link.performClick());
         android.app.AlertDialog confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(confirm.isShowing());assertNull(f("window"));
+        assertTrue(confirm.isShowing());assertNull(Shadows.shadowOf(a).getNextStartedActivity());
         confirm.getButton(-2).performClick();org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        assertNull(f("window"));
+        assertNull(Shadows.shadowOf(a).getNextStartedActivity());
         link.performClick();
         confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         confirm.getButton(-1).performClick();org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        SourceWindow dialog=(SourceWindow)f("window");assertTrue(dialog.isShowing());dialog.dismiss();
+        assertEquals("https://m.ting55.com/book/701",assertChrome().getDataString());
+        click("Chrome ↗");
+        assertEquals("https://m.ting55.com/book/701",assertChrome().getDataString());
     }
  }
  @Test public void typingProviderNameDoesNotOpenSite()throws Exception{
     try(var c=Robolectric.buildActivity(FixtureActivity.class)){
         a=c.setup().get();layout();awaitBundle();
         ((EditText)f("searchInput")).setText("听友FM");click("搜索");layout();
-        assertNull(f("window"));
+        assertNull(Shadows.shadowOf(a).getNextStartedActivity());
         assertNull(find((View)f("root"),"原站 · 验证"));
         assertNull(find((View)f("root"),"书源首页"));
     }

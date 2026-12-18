@@ -5,7 +5,7 @@ import android.webkit.*;
 import java.util.Locale;
 import java.util.Map;
 
-/** Common settings for the visible source and the service's audio page. */
+/** URL normalization and WebView settings for background operations. */
 final class SiteBrowser {
     private SiteBrowser(){}
     static String mobile(BookSource source,String url){

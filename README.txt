@@ -1,8 +1,12 @@
-听书盒子 v0.4.48 Android 工程
-版本号 58，应用 ID com.tingshubox.app.stable。
+听书盒子 v0.4.49 Android 工程
+版本号 59，应用 ID com.tingshubox.app.stable。
 编译环境为 JDK 17、Gradle 8.9、Android SDK 35 与 Build Tools 35.0.0。
 设置 ANDROID_HOME 后在此目录执行 gradle :app:testDebugUnitTest
 工程不包含发布签名和口令，生成的 release APK 需单独签名。
+
+v0.4.49  原站使用 Chrome
+书源原站、首页、备用线路、详情页 Chrome ↗ 和诊断内的原站试听都指定 com.android.chrome 打开 Chrome 自定义标签页。手机未安装或禁用 Chrome 时会提示，不会回到内置网页。恋听网试听使用所选章节移动站地址。打开原站后，原有播放暂停。
+部分目录可通过 Chrome 菜单“同步到听书盒子”返回并重新请求该书源公开页面。Chrome 登录状态、验证 Cookie 和网页内容不会导入应用。详情页的“网页”开关继续控制隐藏播放，恋听网保留 Cronet。
 
 v0.4.48  恋听网隐藏网页与 Cronet
 在恋听网详情打开“网页”后点击集数。隐藏网页定位所选章节，取得可用 HTTPS 音频地址后释放页面。内置 Cronet 为 Media3 提供本集音频、拖动请求和播放列表分段。播放器显示“网页·Cronet”。启动失败时可回到同一集的隐藏网页重试一次。不会自动弹出 Chrome。诊断仅显示状态与错误编号。原生模式和其他站点沿用原有方式。

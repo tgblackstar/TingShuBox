@@ -1,11 +1,6 @@
 package com.tingshubox.app;
 
-import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.net.Uri;
 import android.webkit.WebView;
-import android.widget.Toast;
-import androidx.browser.customtabs.CustomTabsIntent;
 import java.io.IOException;
 import java.net.URI;
 import org.json.JSONArray;
@@ -29,16 +24,6 @@ final class LianPage {
             if(p!=null)return "WebView "+p.versionName;
         }catch(RuntimeException ignored){}
         return "系统 WebView";
-    }
-    // Explicit, visible comparison only. Hand Chrome a public chapter path, never a media token.
-    static void compare(Activity activity,String url){
-        if(!chapter(url))return;
-        CustomTabsIntent tab=new CustomTabsIntent.Builder().setShowTitle(true).build();
-        tab.intent.setPackage("com.android.chrome");
-        try{tab.launchUrl(activity,Uri.parse("https://m.ting55.com"+path(url)));}
-        catch(ActivityNotFoundException|SecurityException e){
-            Toast.makeText(activity,"Chrome 不可用，请检查浏览器设置",Toast.LENGTH_SHORT).show();
-        }
     }
     static String script(String chapter,int mode,float rate,float volume,long seek,boolean retry){
         String expected=JSONObject.quote(path(chapter));
