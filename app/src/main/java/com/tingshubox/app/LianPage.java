@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 /** Interpret the site's own player. Never expose a JS bridge, cookies or a signed URL in the UI. */
 final class LianPage {
-    static final int VISIBLE=0, HIDDEN=1, PROBE=2;
+    static final int VISIBLE=0, HIDDEN=1, PROBE=2, CRONET=3;
     static final class Failure extends IOException {
         Failure(String message){super(message);}
     }
@@ -77,11 +77,15 @@ final class LianPage {
           if(!retry||u.port||!/^([a-z0-9-]+[.])+[a-z]{2,24}$/i.test(u.hostname)||
               /[.](local|internal|localhost|lan|home|test|invalid|onion)$/i.test(u.hostname))return sample(-8);
           u.protocol='https:';
+          if(mode===3)a.__tsbUpgrade=true;
           if(mode!==2&&!a.__tsbUpgrade){a.__tsbUpgrade=true;a.src=u.href;a.load();return sample(0)}
         }
         const media=u.protocol==='https:'?u.href:'';
+        if(mode===3){
+          if(media){a.pause();return sample(4,media)}
+        }
         if(mode===2)return sample(media?1:-8,media);
-        if(mode===1){
+        if(mode===1||mode===3){
           window.__tsbCurrent=a;
           if(!a.__tsb){
             a.__tsb=true;

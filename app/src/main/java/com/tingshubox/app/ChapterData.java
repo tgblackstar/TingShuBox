@@ -18,22 +18,28 @@ final class ChapterData extends BaseDataSource {
     private static final OkHttpClient CLIENT=new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(8,TimeUnit.SECONDS).readTimeout(16,TimeUnit.SECONDS)
-        .dns(host->{
-            List<InetAddress> addresses=Dns.SYSTEM.lookup(host);
-            for(InetAddress a:addresses)if(a.isAnyLocalAddress()||a.isLoopbackAddress()||a.isLinkLocalAddress()
-                ||a.isSiteLocalAddress()||a.isMulticastAddress()||a instanceof Inet6Address&&(a.getAddress()[0]&254)==252)
-                    throw new UnknownHostException("非公网音频地址");
-            return addresses;
-        }).build();
-    private final OkHttpClient http;
+        .dns(ChapterData::publicAddresses).build();
+    static List<InetAddress> publicAddresses(String host)throws UnknownHostException{
+        List<InetAddress> addresses=Dns.SYSTEM.lookup(host);
+        for(InetAddress a:addresses)if(a.isAnyLocalAddress()||a.isLoopbackAddress()||a.isLinkLocalAddress()
+            ||a.isSiteLocalAddress()||a.isMulticastAddress()||a instanceof Inet6Address&&(a.getAddress()[0]&254)==252)
+                throw new UnknownHostException("非公网音频地址");
+        return addresses;
+    }
+    interface Transport { Response execute(Request request) throws IOException; }
+    private final Transport transport;
     private Response response;
     private InputStream input;
     private long left;
     private boolean opened;
     ChapterData(String referer){this(referer,CLIENT);}
     ChapterData(String referer,OkHttpClient client){
-        super(true);this.referer=referer;site=BookSource.chapterSite(referer);http=client;
+        this(referer,request->client.newCall(request).execute());
     }
+    ChapterData(String referer,Transport transport){
+        super(true);this.referer=referer;site=BookSource.chapterSite(referer);this.transport=transport;
+    }
+    ChapterData fresh(){return new ChapterData(referer,transport);}
     static String jsonMedia(String text){
         try{
             JSONObject json=new JSONObject(text);
@@ -83,7 +89,7 @@ final class ChapterData extends BaseDataSource {
                     String cookie=CookieManager.getInstance().getCookie(url);
                     if(cookie!=null&&!cookie.isEmpty())req.header("Cookie",cookie);
                 }
-                response=http.newCall(req.build()).execute();
+                response=transport.execute(req.build());
                 if(same)for(String value:response.headers("Set-Cookie"))CookieManager.getInstance().setCookie(url,value);
                 if(response.isRedirect()){
                     HttpUrl next=response.request().url().resolve(response.header("Location",""));

@@ -12,8 +12,9 @@ android {
         applicationId 'com.tingshubox.app.stable'
         minSdk 26
         targetSdk 35
-        versionCode 57
-        versionName '0.4.47'
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        versionCode 58
+        versionName '0.4.48'
     }
     buildTypes {
         release { minifyEnabled false }
@@ -26,9 +27,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    packaging { resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}'] } }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}'] }
+    }
 }
 dependencies {
+    implementation 'org.chromium.net:cronet-bundled:500.1.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.work:work-runtime:2.9.1'
@@ -41,6 +46,8 @@ dependencies {
 
 android.testOptions.unitTests.includeAndroidResources = true
 dependencies {
+ androidTestImplementation 'androidx.test:runner:1.6.2'
+ androidTestImplementation 'androidx.test.ext:junit:1.2.1'
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.robolectric:robolectric:4.14.1'
 }

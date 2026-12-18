@@ -15,6 +15,7 @@ final class ChapterSource extends CompositeMediaSource<Integer> {
     private final MediaItem item;
     private final ExecutorService worker;
     private final Resolver resolver;
+    private final ChapterData.Transport transport;
     private MediaSource child;
     private IOException failure;
     private Future<?> task;
@@ -22,9 +23,11 @@ final class ChapterSource extends CompositeMediaSource<Integer> {
     private FirstOpen first;
     static final class FirstOpen implements DataSource.Factory {
         private ChapterData ready;
+        private final ChapterData prototype;
         final String referer;
         final boolean playlist;
         FirstOpen(SiteTracks.Stream stream,ChapterData data)throws IOException{
+            prototype=data.fresh();
             referer=stream.referer;
             if(stream.hls())playlist=true;
             else if(android.net.Uri.parse(stream.url).getPath().matches("(?i).*[.](mp3|m4a|aac|ogg|opus|wav|mp4|webm|flac)"))playlist=false;
@@ -33,7 +36,7 @@ final class ChapterSource extends CompositeMediaSource<Integer> {
             }
         }
         @Override public synchronized DataSource createDataSource(){
-            if(ready==null)return new ChapterData(referer);
+            if(ready==null)return prototype.fresh();
             ChapterData data=ready;ready=null;return data;
         }
         synchronized void discard(){
@@ -42,7 +45,10 @@ final class ChapterSource extends CompositeMediaSource<Integer> {
         }
     }
     ChapterSource(MediaItem item,ExecutorService worker,Resolver resolver){
-        this.item=item;this.worker=worker;this.resolver=resolver;
+        this(item,worker,resolver,null);
+    }
+    ChapterSource(MediaItem item,ExecutorService worker,Resolver resolver,ChapterData.Transport transport){
+        this.item=item;this.worker=worker;this.resolver=resolver;this.transport=transport;
     }
     @Override public MediaItem getMediaItem(){return item;}
     @Override protected void prepareSourceInternal(TransferListener listener){
@@ -53,7 +59,8 @@ final class ChapterSource extends CompositeMediaSource<Integer> {
             try{
                 SiteTracks.Stream stream=resolver.resolve(item.localConfiguration.uri.toString());
                 if(request!=generation||Thread.currentThread().isInterrupted())return;
-                FirstOpen prepared=new FirstOpen(stream,new ChapterData(stream.referer));
+                ChapterData data=transport==null?new ChapterData(stream.referer):new ChapterData(stream.referer,transport);
+                FirstOpen prepared=new FirstOpen(stream,data);
                 if(request!=generation){prepared.discard();return;}
                 if(!h.post(()->{
                     if(request!=generation){prepared.discard();return;}

@@ -1,8 +1,12 @@
-听书盒子 v0.4.47 Android 工程
-版本号 57，应用 ID com.tingshubox.app.stable。
+听书盒子 v0.4.48 Android 工程
+版本号 58，应用 ID com.tingshubox.app.stable。
 编译环境为 JDK 17、Gradle 8.9、Android SDK 35 与 Build Tools 35.0.0。
 设置 ANDROID_HOME 后在此目录执行 gradle :app:testDebugUnitTest
 工程不包含发布签名和口令，生成的 release APK 需单独签名。
+
+v0.4.48  恋听网隐藏网页与 Cronet
+在恋听网详情打开“网页”后点击集数。隐藏网页定位所选章节，取得可用 HTTPS 音频地址后释放页面。内置 Cronet 为 Media3 提供本集音频、拖动请求和播放列表分段。播放器显示“网页·Cronet”。启动失败时可回到同一集的隐藏网页重试一次。不会自动弹出 Chrome。诊断仅显示状态与错误编号。原生模式和其他站点沿用原有方式。
+Android 设备测试使用公开的 ExoPlayer 样例，实际书源播放仍需真机验证。
 
 v0.4.47  恋听网播放与诊断
 网页开关仍按专辑保存。原生播放直接从所选移动章节读取公开媒体。隐藏网页等待有效地址和实际时间推进，在网页格式或解码失败且已取得安全地址时可尝试本集兼容解码。网页与原生播放失败时可点迷你播放器“播放诊断”，原站页面可点错误栏。仅手动点“Chrome 对照”才调用 Chrome 可见标签页。诊断不显示临时音频地址、Cookie 或签名参数。站点限制、验证、实机后台播放及实际出声需要在使用环境验收。

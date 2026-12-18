@@ -45,7 +45,7 @@ public final class PlaybackService extends Service {
     String webStatus(){
         if(web==null)return "";
         if(!web.error.isEmpty())return web.error;
-        return web.ended?"已播完":web.playing?(web.recovering()?"网页·兼容播放":"网页播放"):web.active()?(web.recovering()?"网页·兼容解码中":"网页加载中"):"已暂停";
+        return web.ended?"已播完":web.playing?(web.recovering()?"网页·Cronet":"网页播放"):web.active()?(web.recovering()?"网页·Cronet 加载中":"网页加载中"):"已暂停";
     }
     void changeMode(Book target){
         if(count==0||book==null||!book.id.equals(target.id))return;

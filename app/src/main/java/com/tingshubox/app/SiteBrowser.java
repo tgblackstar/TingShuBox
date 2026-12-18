@@ -20,9 +20,12 @@ final class SiteBrowser {
         return site==BookSource.LIAN&&site.accepts(url)&&url.matches("https://[^/]+/book/[0-9]+-[0-9]+/?([?#].*)?");
     }
     static void load(WebView view,BookSource site,String target){
+        load(view,site,target,false);
+    }
+    static void load(WebView view,BookSource site,String target,boolean probeOnly){
         String url=mobile(site,target);
         if(chapter(site,url)){
-            view.getSettings().setMediaPlaybackRequiresUserGesture(false);
+            view.getSettings().setMediaPlaybackRequiresUserGesture(probeOnly);
             String album=url.split("[?#]",2)[0].replaceFirst("-[0-9]+/?$","");
             view.loadUrl(url,java.util.Collections.singletonMap("Referer",album));
         }else view.loadUrl(url);
