@@ -41,7 +41,7 @@ public class CoverTest {
     private static void until(BooleanSupplier ready) throws Exception {
         long until = System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         while(!ready.getAsBoolean() && System.nanoTime()<until) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(Looper.getMainLooper()).idle();
             Thread.sleep(10);
         }
         assertTrue(ready.getAsBoolean());

@@ -30,7 +30,7 @@ public class StockTest {
     }
     private void until(java.util.function.BooleanSupplier ok)throws Exception{
         for(int i=0;i<300&&!ok.getAsBoolean();i++){
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));Thread.sleep(10);
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));Thread.sleep(10);
         }
         assertTrue(ok.getAsBoolean());
     }

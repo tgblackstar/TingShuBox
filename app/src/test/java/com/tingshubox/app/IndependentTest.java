@@ -25,7 +25,7 @@ public class IndependentTest {
     }
     private void until(java.util.function.BooleanSupplier expected)throws Exception{
         for(int i=0;i<300&&!expected.getAsBoolean();i++){
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));Thread.sleep(5);
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));Thread.sleep(5);
         }
         assertTrue(expected.getAsBoolean());
     }

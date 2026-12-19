@@ -78,7 +78,7 @@ public class EpisodeControlTest {
                 MotionEvent touch=MotionEvent.obtain(now,now+action*40,action,cover.getWidth()/2f,cover.getHeight()/2f,0);
                 assertTrue(cover.dispatchTouchEvent(touch));touch.recycle();
             }
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idle();
             assertEquals(1,pauses);assertEquals("播放",bottom.getContentDescription());assertEquals("播放",icon.getContentDescription());
             bottom.performClick();assertEquals(1,plays);assertEquals("暂停",icon.getContentDescription());
             list.performItemClick(row,1,1);assertEquals(2,pauses);

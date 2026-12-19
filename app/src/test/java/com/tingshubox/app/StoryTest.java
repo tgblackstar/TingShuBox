@@ -14,7 +14,7 @@ public class StoryTest {
         var app=org.robolectric.RuntimeEnvironment.getApplication();
         var prefs=app.getSharedPreferences("autoLookup",0);
         var main=android.os.Looper.getMainLooper();
-        var looper=org.robolectric.Shadows.shadowOf(main);
+        var looper=org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(main);
         var handler=new android.os.Handler(main);
         Book shortOne=new Book("album:500011","北海旧闻 | 悬疑","甲","","",390);
         List<Book> feed=new ArrayList<>(),pending=new ArrayList<>();

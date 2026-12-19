@@ -475,7 +475,7 @@ public class UiTest {
         a=control.setup().get();layout();waitForNetwork();
         var io=(java.util.concurrent.ExecutorService)f("fileTasks");
         io.submit(()->{}).get(15,java.util.concurrent.TimeUnit.SECONDS);
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+        org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
         ListView list=(ListView)f("list");
         Runnable check=(Runnable)f("loadNearEnd");
         for(String channel:List.of("最新","热门","推荐","连载","评书")){
@@ -520,7 +520,7 @@ public class UiTest {
 
  private void awaitBundle()throws Exception{
     ((java.util.concurrent.ExecutorService)f("fileTasks")).submit(()->{}).get(15,java.util.concurrent.TimeUnit.SECONDS);
-    Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+    org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
     layout();
  }
  private Switch toggle(BookSource site)throws Exception{
@@ -599,7 +599,7 @@ public class UiTest {
     assertTrue(dialog.isShowing());assertSame(s,dialog.site);
     assertTrue(s.label,s.accepts(dialog.start));
     if(url!=null)assertEquals(url,dialog.start);
-    assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+    assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
     dialog.dismiss();
  }
  @Test public void websiteTabsUseSelectedSource() throws Exception {
@@ -609,7 +609,7 @@ public class UiTest {
         assertNull(find((View)f("root"),"起点有声网"));
         for(BookSource s:new BookSource[]{BookSource.T13,BookSource.LIAN,BookSource.YB,BookSource.TY,BookSource.YT}){
             click(s.label);layout();
-            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
             click("原站 · 验证");
             checkWindow(s,null);
             layout();a.onBackPressed();layout();
@@ -797,7 +797,7 @@ public class UiTest {
             assertEquals(site.label,"ALBUM",f("page").toString());
             assertNotNull(find((View)f("header"),"书源："+site.label));
             assertNull(find((View)f("root"),"原站"));
-            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
         }
         Book book=new Book("web:https://m.ting55.com/book/701","斗破苍穹","","","",0);
         open.invoke(a,book,false);
@@ -805,14 +805,14 @@ public class UiTest {
         offer.invoke(a,book,"目录加载失败");layout();
         TextView link=(TextView)f("hint");
         assertTrue(link.getText().toString().contains("尝试打开原站"));
-        assertNull(Shadows.shadowOf(a).getNextStartedActivity());assertTrue(link.performClick());
+        assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());assertTrue(link.performClick());
         android.app.AlertDialog confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(confirm.isShowing());assertNull(Shadows.shadowOf(a).getNextStartedActivity());
-        confirm.getButton(-2).performClick();org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+        assertTrue(confirm.isShowing());assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
+        confirm.getButton(-2).performClick();org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idle();
+        assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
         link.performClick();
         confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        confirm.getButton(-1).performClick();org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        confirm.getButton(-1).performClick();org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idle();
         checkWindow(BookSource.LIAN,"https://m.ting55.com/book/701");
         click("查看原站");
         checkWindow(BookSource.LIAN,"https://m.ting55.com/book/701");
@@ -822,7 +822,7 @@ public class UiTest {
     try(var c=Robolectric.buildActivity(FixtureActivity.class)){
         a=c.setup().get();layout();awaitBundle();
         ((EditText)f("searchInput")).setText("听友FM");click("搜索");layout();
-        assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+        assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(a).getNextStartedActivity());
         assertNull(find((View)f("root"),"原站 · 验证"));
         assertNull(find((View)f("root"),"书源首页"));
     }
@@ -850,7 +850,7 @@ public class UiTest {
             BaseAdapter adapter=(BaseAdapter)f("adapter");
             adapter.notifyDataSetChanged();layout();list.setSelection(12);layout();
             a.onBackPressed();adapter.notifyDataSetChanged();layout();
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();layout();
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idle();layout();
             assertEquals(tab,before,head(list,before.size()));
             assertEquals(tab,id,((Book)list.getItemAtPosition(list.getFirstVisiblePosition())).id);
             assertEquals(tab,top,list.getChildAt(0).getTop());
@@ -961,7 +961,7 @@ public class UiTest {
         a.onBackPressed();layout();
         ListView list=(ListView)f("list");
         for(int i=0;i<200&&list.getCount()==0;i++){
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));Thread.sleep(8);
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>extract(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));Thread.sleep(8);
         }
         assertEquals(1,list.getCount());
         Book item=(Book)list.getItemAtPosition(0);
