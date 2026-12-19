@@ -103,11 +103,12 @@ jobs:
           adb shell input keyevent 82
           adb shell getprop ro.product.cpu.abilist
           adb logcat -c
-      - name: Check embedded browser and media controls on Android
+      - name: Check local audio fixture with embedded Chromium on ARM translation
         run: |
           adb install -t app/build/outputs/apk/debug/app-debug.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -e package com.tingshubox.app com.tingshubox.app.stable.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.txt"
+          timeout 140 adb shell am instrument -w -e package com.tingshubox.app com.tingshubox.app.stable.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.txt"
+          adb logcat -d -s ReaderEngine:I | tail -12
           grep -E '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/tests.txt"
       - name: Engine startup diagnostics on test failure
         if: failure()

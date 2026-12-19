@@ -62,6 +62,7 @@ final class EmbeddedBrowser extends FrameLayout {
         }
     }
     void load(String url){
+        ChromiumRuntime.checkTarget(url);
         if(closed)return;
         if(LianPage.chapter(url)){
             String ref=url.split("[?#]",2)[0].replaceFirst("-[0-9]+/?$","");

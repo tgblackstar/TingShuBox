@@ -49,7 +49,13 @@ public class ChromeDeviceTest {
                     out.write(page);
                 }catch(IOException ignored){}
             }).start();
-            test.runOnMainSync(()->{d.settings(1f,0.6f);d.startBrowser(test.getTargetContext(),url);});
+            test.runOnMainSync(()->{
+                if(android.os.Build.SUPPORTED_ABIS[0].startsWith("x86")){
+                    ChromiumRuntime.localFixture(url);
+                    android.util.Log.i("ReaderEngine","ARM translation: local audio fixture in single-process Chromium");
+                }
+                d.settings(1f,0.6f);d.startBrowser(test.getTargetContext(),url);
+            });
             waitFor(()->d.playing&&d.position>300&&d.duration==16000,55);
             assertTrue(d.diagnostics,d.diagnostics.contains("Chromium 157"));
             try(BufferedReader maps=new BufferedReader(new FileReader("/proc/self/maps"))){
