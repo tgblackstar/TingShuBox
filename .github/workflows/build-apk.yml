@@ -53,19 +53,14 @@ jobs:
           name: TingShuBox-v${{ steps.app.outputs.version }}-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
-      # The offline cover test needs this public fixture. Only restore the exact original
-      # after the APK is built. If unavailable the regular tests still report the failure.
-      - name: Prepare public cover for offline tests
-        continue-on-error: true
+      # These UI tests check local lookup, decoding and network isolation. Use a
+      # repository PNG only in the debug test assets. Shipping artwork is verified offline.
+      - name: Prepare offline image fixture for UI tests
         run: |
           url='https://img4.kuwo.cn/star/albumcover/500/s4s85/3/1344182270.png'
-          file="$RUNNER_TEMP/album-cover"
-          curl --proto '=https' -fsS --max-time 25 --retry 1 "$url" -o "$file"
-          echo "d8bf2057438f62e4fbe5b221a229bd293cf88a1eec7c8ff44acba7d83b38efbc  $file" | sha256sum -c -
-          # Covers.cacheKey uses BigInteger.toString(16) without zero padding.
           key=$(printf %s "$url" | sha256sum | cut -d' ' -f1 | sed 's/^0*//')
-          mkdir -p app/src/main/assets/artwork
-          cp "$file" "app/src/main/assets/artwork/$key"
+          mkdir -p app/src/debug/assets/artwork
+          cp app/src/main/res/mipmap-hdpi/ic_launcher.png "app/src/debug/assets/artwork/$key"
       - name: Run UI tests
         run: gradle --no-daemon :app:testDebugUnitTest
 
@@ -107,7 +102,8 @@ jobs:
         run: |
           adb install -t app/build/outputs/apk/debug/app-debug.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          timeout 140 adb shell am instrument -w -e package com.tingshubox.app com.tingshubox.app.stable.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.txt"
+          set -o pipefail
+          timeout 100 adb shell am instrument -w -e package com.tingshubox.app com.tingshubox.app.stable.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.txt"
           adb logcat -d -s ReaderEngine:I | tail -12
           grep -E '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/tests.txt"
       - name: Engine startup diagnostics on test failure

@@ -21,6 +21,7 @@ public class ChromeDeviceTest {
         boolean[] done={false};
         for(int i=0;i<seconds*5;i++){
             test.runOnMainSync(()->done[0]=ready.getAsBoolean());
+            if(done[0]||i%25==0)android.util.Log.i("ReaderEngine","audio="+d.position+"/"+d.duration+" active="+d.playing+" "+d.diagnostics);
             if(done[0])return;
             if(!d.error.isEmpty())break;
             Thread.sleep(200);
@@ -36,8 +37,12 @@ public class ChromeDeviceTest {
         for(int i=0;i<n;i++)b.put((byte)(128+24*Math.sin(i*Math.PI/10)));
         byte[] page=("<!doctype html><audio id=player src='data:audio/wav;base64,"+
             Base64.encodeToString(b.array(),Base64.NO_WRAP)+"'></audio>").getBytes();
-        try(ActivityScenario<AudioFixtureActivity> foreground=ActivityScenario.launch(AudioFixtureActivity.class);
-            ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
+        android.content.Intent service=new android.content.Intent(test.getTargetContext(),PlaybackService.class);
+        try(ActivityScenario<AudioFixtureActivity> foreground=ActivityScenario.launch(AudioFixtureActivity.class)){
+            foreground.onActivity(a->a.startForegroundService(service));
+            test.waitForIdleSync();
+        }
+        try(ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
             String url="http://127.0.0.1:"+server.getLocalPort()+"/book/701-1";
             new Thread(()->{
                 while(!server.isClosed())try(Socket s=server.accept()){
@@ -70,6 +75,6 @@ public class ChromeDeviceTest {
             waitFor(()->d.playing&&d.position>5500,10);
             test.runOnMainSync(()->d.seek(15000));
             waitFor(()->d.ended&&!d.active()&&!d.embedded(),8);
-        }finally{test.runOnMainSync(d::close);}
+        }finally{test.runOnMainSync(d::close);test.getTargetContext().stopService(service);}
     }
 }
