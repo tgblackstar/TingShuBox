@@ -2220,11 +2220,11 @@ public class MainActivity extends Activity {
         AlertDialog.Builder dialog=new AlertDialog.Builder(this)
             .setTitle("恋听网 · "+mode)
             .setMessage(book.shortTitle()+" · "+track.title+"\n"+reason+
-                (detail.isEmpty()?"":"\n"+detail)+(detail.contains("GeckoView")?"":"\n"+LianPage.version()))
+                (detail.isEmpty()?"":"\n"+detail)+(detail.contains(EmbeddedBrowser.ENGINE)?"":"\n"+LianPage.version()))
             .setPositiveButton("重试本集",(d,i)->{
                 if(playback!=null&&track==playback.currentTrack()&&!playback.running())playback.toggle();
             });
-        if(web&&detail.contains("GeckoView")){
+        if(web&&detail.contains(EmbeddedBrowser.ENGINE)){
             dialog.setNeutralButton("兼容重试",(d,i)->{
                 if(playback!=null&&track==playback.currentTrack())playback.retryCompatibility();
             });

@@ -3,15 +3,17 @@ package com.tingshubox.app;
 import android.content.Context;
 import android.os.SystemClock;
 import org.json.*;
-import org.mozilla.geckoview.*;
+import java.io.*;
+import java.util.Scanner;
 import java.net.URI;
 
 /** A viewless browser tab. It reports the site's own HTML audio clock to the service. */
-final class BrowserPlayer implements WebExtension.MessageDelegate, WebExtension.PortDelegate {
+final class BrowserPlayer {
     private final WebDeck deck;
     private final String url,path;
-    private GeckoSession session;
-    private WebExtension.Port port;
+    private EmbeddedBrowser session;
+    private String script;
+    private final Runnable poll=this::send;
     private boolean closed,paused;
     private long seek,seekId,seq,last=-1,deadline;
     private String waiting="等待原站播放器";
@@ -25,32 +27,25 @@ final class BrowserPlayer implements WebExtension.MessageDelegate, WebExtension.
     }
     void start(Context c){
         deadline=SystemClock.elapsedRealtime()+45000;
-        deck.diagnostics="内置 GeckoView · 正在打开章节";
+        deck.diagnostics="内置 "+EmbeddedBrowser.ENGINE+" · 正在打开章节";
         deck.main.postDelayed(check,1000);
-        try{
-            EmbeddedBrowser.reader(c).accept(addon->{
-                if(closed)return;
-                try{
-                    session=EmbeddedBrowser.session();
-                    session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
-                        @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest request){
-                            return same(request.uri)?GeckoResult.allow():GeckoResult.deny();
-                        }
-                        @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError e){
-                            problem("章节网页加载失败 ("+e.code+")");return null;
-                        }
-                    });
-                    session.setContentDelegate(new GeckoSession.ContentDelegate(){
-                        @Override public void onCrash(GeckoSession s){problem("内置网页异常退出");}
-                        @Override public void onKill(GeckoSession s){problem("内置网页已被系统关闭");}
-                    });
-                    session.getWebExtensionController().setMessageDelegate(addon,this,"reader");
-                    session.open(EmbeddedBrowser.runtime(c));
-                    session.setActive(true);
-                    EmbeddedBrowser.load(session,url);
-                }catch(RuntimeException|LinkageError e){problem("内置网页启动失败");}
-            },e->problem("网页控制组件加载失败"));
-        }catch(RuntimeException|LinkageError e){problem("内置浏览器初始化失败");}
+        try(InputStream in=c.getAssets().open("reader/player.js");
+            Scanner scanner=new Scanner(in,"UTF-8")){
+            script=scanner.useDelimiter("\\A").next();
+        }catch(IOException|RuntimeException e){problem("网页控制脚本加载失败");return;}
+        EmbeddedBrowser.initialize(c,error->{
+            if(closed)return;
+            if(error!=null){problem("Chromium 启动失败");return;}
+            try{
+                session=new EmbeddedBrowser(c,new ChromiumClient(this::same,u->send(),this::problem),true);
+                session.mute(paused);
+                session.load(url);
+                send();
+            }catch(RuntimeException|LinkageError e){
+                if(BuildConfig.DEBUG)android.util.Log.e("ReaderEngine","Page creation failed",e);
+                problem("Chromium 页面创建失败");
+            }
+        });
     }
     private void problem(String msg){
         if(!closed)deck.main.post(()->{if(!closed)deck.fail(msg);});
@@ -62,41 +57,39 @@ final class BrowserPlayer implements WebExtension.MessageDelegate, WebExtension.
             deck.main.postDelayed(this,1000);
         }
     };
-    @Override public void onConnect(WebExtension.Port p){
-        if(closed||p.sender.session!=session||!p.sender.isTopLevel()||!same(p.sender.url)){
-            p.disconnect();return;
-        }
-        if(port!=null&&port!=p)port.disconnect();
-        port=p;p.setDelegate(this);send();
-    }
-    @Override public void onDisconnect(WebExtension.Port p){
-        if(port==p){port=null;waiting="网页控制连接";setPlaying(false);}
-    }
     private void setPlaying(boolean value){
         if(!closed&&deck.playing!=value){deck.playing=value;deck.changed.run();}
     }
     private void send(){
-        if(closed||port==null)return;
+        if(closed||session==null)return;
+        deck.main.removeCallbacks(poll);
+        final long ticket=++seq;
         try{
-            port.postMessage(new JSONObject().put("path",path).put("seq",++seq)
+            JSONObject command=new JSONObject().put("path",path).put("seq",ticket)
+                .put("test",BuildConfig.DEBUG&&url.startsWith("http://127.0.0.1:")?url:"")
                 .put("paused",paused).put("rate",deck.speed).put("volume",deck.volume)
-                .put("seekId",seekId).put("seek",seek));
+                .put("seekId",seekId).put("seek",seek);
+            session.evaluate("("+script+")("+command+")",value->{
+                if(closed||ticket!=seq)return;
+                if(value!=null&&value.startsWith("{")&&value.length()<2048){
+                    try{receive(new JSONObject(value));}catch(JSONException ignored){}
+                }
+                if(!closed&&ticket==seq)deck.main.postDelayed(poll,paused?1200:350);
+            });
         }catch(JSONException|RuntimeException e){problem("网页控制命令失败");}
     }
     void settings(){send();}
     void seek(long ms){
         seekId++;seek=ms;last=-1;deadline=SystemClock.elapsedRealtime()+30000;send();
     }
-    void pause(){paused=true;last=-1;setPlaying(false);send();}
-    void resume(){paused=false;last=-1;deadline=SystemClock.elapsedRealtime()+30000;send();}
-    @Override public void onPortMessage(Object value,WebExtension.Port p){
-        if(closed||p!=port||!(value instanceof JSONObject))return;
-        JSONObject info=(JSONObject)value;
+    void pause(){paused=true;if(session!=null)session.mute(true);last=-1;setPlaying(false);send();}
+    void resume(){paused=false;if(session!=null)session.mute(false);last=-1;deadline=SystemClock.elapsedRealtime()+30000;send();}
+    private void receive(JSONObject info){
         if(info.optLong("seq",-1)!=seq)return;
         String state=info.optString("state");
         int error=info.optInt("error");
         long pos=info.optLong("pos",-1),len=info.optLong("duration");
-        deck.diagnostics="内置 GeckoView · 原站播放器\n就绪 "+info.optInt("ready")+" · 网络 "+
+        deck.diagnostics="内置 "+EmbeddedBrowser.ENGINE+" · 原站播放器\n就绪 "+info.optInt("ready")+" · 网络 "+
             info.optInt("network")+" · 媒体错误 "+error+" · 时长 "+len/1000+" 秒";
         if(paused)return;
         switch(state){
@@ -120,8 +113,8 @@ final class BrowserPlayer implements WebExtension.MessageDelegate, WebExtension.
     void close(){
         if(closed)return;
         closed=true;deck.main.removeCallbacks(check);
-        if(port!=null){port.disconnect();port=null;}
-        if(session!=null&&session.isOpen()){session.setActive(false);session.close();}
+        deck.main.removeCallbacks(poll);
+        if(session!=null)session.close();
         session=null;
     }
 }

@@ -8,7 +8,7 @@ import android.webkit.*;
 import android.widget.*;
 import java.net.URI;
 import java.util.function.Consumer;
-import org.mozilla.geckoview.*;
+
 
 /** Visible on explicit request only. No external browser intents. */
 final class SourceWindow extends Dialog {
@@ -17,10 +17,9 @@ final class SourceWindow extends Dialog {
     private final Consumer<String> sync;
     private final LinearLayout root;
     private final TextView notice;
-    private GeckoSession tab;
-    private GeckoView surface;
+    private EmbeddedBrowser tab;
     private WebView web;
-    private boolean canBack,closed;
+    private boolean closed;
     private String current;
     static String target(BookSource site,String raw){
         if(site==null||raw==null||raw.length()>8192)return "";
@@ -79,30 +78,25 @@ final class SourceWindow extends Dialog {
         root.post(()->{
             if(!isShowing()||closed)return;
             try{
-                if(site==BookSource.LIAN)openGecko();else openSystem();
+                if(site==BookSource.LIAN){openChromium();return;}
+                openSystem();
                 load(start);
             }catch(RuntimeException|LinkageError e){note("内置浏览器启动失败，请关闭后重试");}
         });
     }
-    private void openGecko(){
-        GeckoRuntime runtime=EmbeddedBrowser.runtime(getContext());
-        surface=new GeckoView(getContext());tab=EmbeddedBrowser.session();
-        tab.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
-            @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest r){
-                if(!target(site,r.uri).isEmpty())return GeckoResult.allow();
-                note("已阻止站外跳转");return GeckoResult.deny();
-            }
-            @Override public void onLocationChange(GeckoSession s,String url,
-                    java.util.List<GeckoSession.PermissionDelegate.ContentPermission> perms,Boolean gesture){
-                if(!target(site,url).isEmpty()){current=url;note("");}
-            }
-            @Override public void onCanGoBack(GeckoSession s,boolean value){canBack=value;}
-            @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError e){
-                note("原站加载失败 ("+e.code+")，请点刷新");return null;
-            }
+    private void openChromium(){
+        note("正在启动 "+EmbeddedBrowser.ENGINE+"…");
+        EmbeddedBrowser.initialize(getContext().getApplicationContext(),error->{
+            if(closed||!isShowing())return;
+            if(error!=null){note("内置 Chromium 启动失败");return;}
+            try{
+                ChromiumClient client=new ChromiumClient(url->!target(site,url).isEmpty(),
+                    url->{current=url;note("");},this::note);
+                tab=new EmbeddedBrowser(getContext(),client,false);
+                root.addView(tab,new LinearLayout.LayoutParams(-1,0,1));
+                tab.load(start);
+            }catch(RuntimeException|LinkageError e){note("内置 Chromium 页面创建失败");}
         });
-        tab.open(runtime);surface.setSession(tab);root.addView(surface,-1,0);
-        ((LinearLayout.LayoutParams)surface.getLayoutParams()).weight=1;
     }
     private void openSystem(){
         web=new WebView(getContext());SiteBrowser.configure(web,site,false);
@@ -121,15 +115,15 @@ final class SourceWindow extends Dialog {
     }
     private void load(String url){
         String dest=target(site,url);if(dest.isEmpty())return;
-        if(tab!=null)EmbeddedBrowser.load(tab,dest);else if(web!=null)SiteBrowser.load(web,site,dest);
+        if(tab!=null)tab.load(dest);else if(web!=null)SiteBrowser.load(web,site,dest);
     }
     private void release(){
         if(closed)return;closed=true;
-        if(surface!=null)surface.releaseSession();
-        if(tab!=null&&tab.isOpen())tab.close();
+        if(tab!=null)tab.close();
         if(web!=null){root.removeView(web);web.stopLoading();web.destroy();}
     }
     @Override public void onBackPressed(){
-        if(tab!=null&&canBack)tab.goBack();else if(web!=null&&web.canGoBack())web.goBack();else dismiss();
+        if(tab!=null&&tab.back())return;
+        if(web!=null&&web.canGoBack())web.goBack();else dismiss();
     }
 }

@@ -45,7 +45,7 @@ public final class PlaybackService extends Service {
     String webStatus(){
         if(web==null)return "";
         if(!web.error.isEmpty())return web.error;
-        if(web.embedded())return web.playing?"网页·原站播放":web.active()?"网页·原站加载中":"已暂停";
+        if(web.embedded())return web.playing?"网页·Chromium 157":web.active()?"Chromium 157 加载中":"已暂停";
         return web.ended?"已播完":web.playing?(web.recovering()?"网页·Cronet":"网页播放"):web.active()?(web.recovering()?"网页·Cronet 加载中":"网页加载中"):"已暂停";
     }
     void changeMode(Book target){

@@ -51,6 +51,10 @@ public class ChromeDeviceTest {
             }).start();
             test.runOnMainSync(()->{d.settings(1f,0.6f);d.startBrowser(test.getTargetContext(),url);});
             waitFor(()->d.playing&&d.position>300&&d.duration==16000,55);
+            assertTrue(d.diagnostics,d.diagnostics.contains("Chromium 157"));
+            try(BufferedReader maps=new BufferedReader(new FileReader("/proc/self/maps"))){
+                assertTrue("Bundled Chromium must be mapped",maps.lines().anyMatch(l->l.contains("libwebviewchromium.so")));
+            }
             test.runOnMainSync(d::pause);
             long pos=d.position;Thread.sleep(850);
             assertFalse(d.playing);assertEquals(pos,d.position);

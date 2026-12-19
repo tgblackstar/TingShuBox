@@ -13,9 +13,9 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters.add(project.hasProperty('emulatorBuild') ? 'x86_64' : 'arm64-v8a') }
-        versionCode 60
-        versionName '0.4.50'
+        ndk { abiFilters.add('arm64-v8a') }
+        versionCode 61
+        versionName '0.4.51'
     }
     buildTypes {
         release { minifyEnabled false }
@@ -28,7 +28,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    androidResources { noCompress += ['ja'] }
+    androidResources { noCompress += ['pak','bin','dat'] }
     packaging {
         jniLibs { useLegacyPackaging = true }
         resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}'] }
@@ -39,7 +39,11 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.work:work-runtime:2.9.1'
-    implementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.browser:browser:1.9.0'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation files('.engine/aloha-157.aar')
     implementation 'androidx.media3:media3-common:1.11.1'
     implementation 'androidx.media3:media3-datasource:1.11.1'
     implementation 'androidx.media3:media3-exoplayer:1.11.1'

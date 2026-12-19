@@ -1,72 +1,54 @@
-// Runs in an isolated extension scope. Audio URLs and credentials never cross this port.
-(() => {
-  if (self !== top || !/^\/book\/\d+-\d+\/?$/.test(location.pathname)) return;
-  const path = location.pathname.replace(/\/$/, "");
-  const port = browser.runtime.connectNative("reader");
-  let command, audio, inFlight = false, ended = false, timer, denied = false;
-  let pendingSeek = -1, requested = -1, failedAt = 0, previouslyPlaying = false;
-  function report(state) {
-    const a = audio;
-    port.postMessage({
-      state, seq: command.seq, pos: Math.round((a?.currentTime || 0)*1000),
-      duration: Number.isFinite(a?.duration) ? Math.round(a.duration*1000) : 0,
-      ready: a?.readyState || 0, network:a?.networkState || 0, error:a?.error?.code || 0,
-      rate:a?.playbackRate || 1, seek:requested, waiting:pendingSeek>=0
-    });
+// Executed only for the selected chapter. Return playback state, never the media URL.
+(command) => {
+  if (self !== top || (location.href !== command.test &&
+      (location.protocol !== "https:" || location.port ||
+       !["m.ting55.com","ting55.com","www.ting55.com"].includes(location.hostname)))) return null;
+  const seq=command.seq;
+  if (location.pathname.replace(/\/$/,"") !== command.path) return {seq,state:"moved"};
+  if (document.querySelector('#challenge-form,iframe[src*=captcha]') ||
+      /人机验证|安全验证|请完成验证|verify you are human|just a moment/i.test(document.title))
+    return {seq,state:"challenge"};
+  const all=document.querySelectorAll("audio");
+  const a=document.querySelector("audio#player") || (all.length===1 ? all[0] : null);
+  const key=Symbol.for("tingshubox.player.51");
+  let p=window[key];
+  if(p?.ended)return {seq,state:"end"};
+  if(!a)return {seq,state:"loading"};
+  if(!p || p.audio!==a){
+    p?.audio?.pause();
+    p=window[key]={audio:a,seek:-1,started:false};
+    a.addEventListener("ended",e=>{
+      if(window[key]===p){p.ended=true;e.stopImmediatePropagation();}
+    },true);
   }
-  function tick() {
-    if (!command) return;
-    if (location.pathname.replace(/\/$/,"") !== path || command.path !== path) {
-      audio?.pause();report("moved");return;
-    }
-    if (document.querySelector('#challenge-form,iframe[src*=captcha]') ||
-        /人机验证|安全验证|请完成验证|verify you are human|just a moment/i.test(document.title)) {
-      audio?.pause();report("challenge");return;
-    }
-    if (ended) { report("end");return; }
-    const all = document.querySelectorAll("audio");
-    const next = document.querySelector("audio#player") || (all.length === 1 ? all[0] : null);
-    if (next && next !== audio) {
-      audio?.pause(); audio=next; previouslyPlaying=false; failedAt=0; denied=false;
-    }
-    if (!audio) { report("loading");return; }
-    if (command.paused) audio.pause();
-    if (audio.error) {
-      if (!failedAt) failedAt=Date.now();
-      report(Date.now()-failedAt > 4000 ? "error" : "waiting");return;
-    }
-    failedAt=0;
-    try {
-      if (audio.playbackRate !== command.rate) audio.playbackRate=command.rate;
-      if (audio.volume !== command.volume) audio.volume=command.volume;
-      if (pendingSeek >= 0 && audio.readyState >= 1) {
-        audio.currentTime=pendingSeek/1000; pendingSeek=-1;
-      }
-    } catch (_) {}
-    if (command.paused) { previouslyPlaying=false;report("paused");return; }
-    if (audio.ended) { ended=true;report("end");return; }
-    if (audio.paused && previouslyPlaying) { report("interrupted");return; }
-    if (denied) { report("denied");return; }
-    if (audio.paused && !inFlight && (audio.currentSrc || audio.getAttribute("src") || audio.querySelector("source[src]") || audio.srcObject)) {
-      inFlight=true;
-      audio.play().catch(e=>{denied=e.name==="NotAllowedError";}).finally(()=>{inFlight=false;});
-    }
-    if (!audio.paused && audio.readyState>=2) previouslyPlaying=true;
-    report(audio.paused || audio.readyState<2 || audio.seeking ? "waiting" : "playing");
+  function report(state){
+    return {seq,state,pos:Math.round(a.currentTime*1000)||0,
+      duration:Number.isFinite(a.duration)?Math.round(a.duration*1000):0,
+      ready:a.readyState,network:a.networkState,error:a.error?.code||0,
+      seek:p.seek,waiting:p.seek!==command.seekId||a.seeking,rate:a.playbackRate};
   }
-  port.onMessage.addListener(msg=>{
-    if (msg.path !== path) return;
-    if (msg.seekId !== requested) { requested=msg.seekId; pendingSeek=msg.seek; }
-    if (!command || command.paused!==msg.paused) previouslyPlaying=false;
-    command=msg;
-    if (!timer) timer=setInterval(tick,350);
-    tick();
-  });
-  document.addEventListener("ended",e=>{
-    if (!command || e.target!==audio) return;
-    e.stopImmediatePropagation(); ended=true; report("end");
-  },true);
-  port.onDisconnect.addListener(()=>{
-    clearInterval(timer); if(command) audio?.pause(); command=null;
-  });
-})();
+  if(command.paused){a.pause();p.started=false;p.denied=false;}
+  if(a.error){
+    if(!p.failedAt)p.failedAt=Date.now();
+    return report(Date.now()-p.failedAt>4000?"error":"waiting");
+  }
+  p.failedAt=0;
+  try{
+    if(a.playbackRate!==command.rate)a.playbackRate=command.rate;
+    if(a.volume!==command.volume)a.volume=command.volume;
+    if(p.seek!==command.seekId && a.readyState>=1){
+      if(command.seek>0||p.seek>=0)a.currentTime=command.seek/1000;
+      p.seek=command.seekId;
+    }
+  }catch(_){}
+  if(command.paused)return report("paused");
+  if(a.ended)return report("end");
+  if(a.paused&&p.started)return report("interrupted");
+  if(p.denied)return report("denied");
+  if(a.paused&&!p.pending&&(a.currentSrc||a.getAttribute("src")||a.querySelector("source[src]")||a.srcObject)){
+    p.pending=true;
+    a.play().catch(e=>{p.denied=e.name==="NotAllowedError";}).finally(()=>{p.pending=false;});
+  }
+  if(!a.paused&&a.readyState>=2)p.started=true;
+  return report(a.paused||a.readyState<2||a.seeking?"waiting":"playing");
+}

@@ -1,8 +1,12 @@
-听书盒子 v0.4.50 Android 工程
-版本号 60，应用 ID com.tingshubox.app.stable。
+听书盒子 v0.4.51 Android 工程
+版本号 61，应用 ID com.tingshubox.app.stable。
 编译环境为 JDK 17、Gradle 9.9.4、Android SDK 37.2 与 Build Tools 37.0.0。
-设置 ANDROID_HOME 后在此目录执行 gradle :app:testDebugUnitTest
+设置 ANDROID_HOME 后在此目录执行 bash app/prepare-chromium.sh 下载并校验内核，再执行 gradle :app:testDebugUnitTest
 工程不包含发布签名和口令，生成的 release APK 需单独签名。
+
+v0.4.51  恋听网独立 Chromium 157
+ARM64 正式包随应用嵌入 Aloha Core 的 Chromium 157。恋听网原站和“网页”开关开启后的隐藏播放使用同一个内核。播放服务从原站音频元素读取实际进度、控制暂停、倍速和定位。网页加载失败时显示错误，只有手动“兼容重试”才使用旧线路。不启动外部浏览器。其他书源保持原有设置。
+仓库构建不上传本地封面，完整封面在离线签名前恢复。签名密钥不进入仓库。
 
 v0.4.50  应用内浏览和隐藏播放
 正式包为 ARM64。恋听网打开“网页”再选集，内置 GeckoView 独立加载原站并通过网页音频播放，不打开外部浏览器。进度、暂停、倍速、定位和播完事件由应用和当前章节互通。失败后可点播放诊断选择“兼容重试”。其他书源的原站窗口使用系统 WebView。模拟器用本机音频网页验证控制，原站可用性需在实际网络下确认。
