@@ -73,6 +73,10 @@ jobs:
     if: github.ref == 'refs/heads/listenbox-android'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 35]
     steps:
       - uses: actions/checkout@v7
       - name: Verify embedded ARM64 Chromium 157
@@ -85,14 +89,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
-      - name: Start Android 12 emulator
+      - name: Start Android API ${{ matrix.api }} emulator
         run: |
           sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'platform-tools'
-          sdkmanager 'emulator' 'system-images;android-31;google_apis;x86_64' > "$RUNNER_TEMP/image.log" &
+          sdkmanager 'emulator' 'system-images;android-${{ matrix.api }};google_apis;x86_64' > "$RUNNER_TEMP/image.log" &
           download=$!
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
           wait "$download"
-          echo no | avdmanager create avd -n stream -k 'system-images;android-31;google_apis;x86_64'
+          echo no | avdmanager create avd -n stream -k 'system-images;android-${{ matrix.api }};google_apis;x86_64'
           if [ ! -w /dev/kvm ]; then sudo chgrp "$(id -gn)" /dev/kvm; fi
           "$ANDROID_HOME/emulator/emulator" -avd stream -memory 3072 -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
@@ -108,5 +112,11 @@ jobs:
       - name: Engine startup diagnostics on test failure
         if: failure()
         run: |
-          adb logcat -d -b crash | tail -90 || true
+          adb logcat -d -b crash | tail -100 || true
+          adb shell dumpsys activity exit-info com.tingshubox.app.stable.debug | head -70 || true
+          adb logcat -d -v threadtime > "$RUNNER_TEMP/device.log"
+          for pid in $(sed -nE 's/.*Start proc ([0-9]+):com[.]tingshubox[.]app[.]stable[.]debug.*/\1/p' "$RUNNER_TEMP/device.log" | sort -u); do
+            awk -v proc="$pid" '$3==proc && !/ScanningTestLoader/ {print}' "$RUNNER_TEMP/device.log" | tail -95
+          done
+          grep -Ei 'SIGSYS|seccomp|Process .* exited|signal 11|Fatal signal|signal 31' "$RUNNER_TEMP/device.log" | tail -30 || true
           adb logcat -d -v brief | grep -E 'ReaderEngine|Bromium|AndroidRuntime|chromium|FATAL|Fatal signal|UnsatisfiedLink|ndk_translation|ReaderPreload|TestRunner|NoClassDefFound' | tail -120 || true
