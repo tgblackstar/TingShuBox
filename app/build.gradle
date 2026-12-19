@@ -4,8 +4,8 @@ plugins {
 
 android {
     namespace 'com.tingshubox.app'
-    compileSdk 35
-    buildToolsVersion "35.0.0"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion "37.0.0"
     buildFeatures { buildConfig true }
     defaultConfig {
         // Keep the release ID and signing certificate stable across updates.
@@ -13,8 +13,9 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        versionCode 59
-        versionName '0.4.49'
+        ndk { abiFilters.add(project.hasProperty('emulatorBuild') ? 'x86_64' : 'arm64-v8a') }
+        versionCode 60
+        versionName '0.4.50'
     }
     buildTypes {
         release { minifyEnabled false }
@@ -27,6 +28,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    androidResources { noCompress += ['ja'] }
     packaging {
         jniLibs { useLegacyPackaging = true }
         resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}'] }
@@ -37,11 +39,11 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.work:work-runtime:2.9.1'
-    implementation 'androidx.browser:browser:1.8.0'
-    implementation 'androidx.media3:media3-common:1.5.1'
-    implementation 'androidx.media3:media3-datasource:1.5.1'
-    implementation 'androidx.media3:media3-exoplayer:1.5.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
+    implementation 'androidx.media3:media3-common:1.11.1'
+    implementation 'androidx.media3:media3-datasource:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
 }
 
 android.testOptions.unitTests.includeAndroidResources = true
@@ -51,7 +53,7 @@ dependencies {
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.robolectric:robolectric:4.14.1'
 }
-android.testOptions.unitTests.all {
+tasks.withType(Test).configureEach {
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     maxHeapSize = "2g"
 }

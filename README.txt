@@ -1,8 +1,12 @@
-听书盒子 v0.4.49 Android 工程
-版本号 59，应用 ID com.tingshubox.app.stable。
-编译环境为 JDK 17、Gradle 8.9、Android SDK 35 与 Build Tools 35.0.0。
+听书盒子 v0.4.50 Android 工程
+版本号 60，应用 ID com.tingshubox.app.stable。
+编译环境为 JDK 17、Gradle 9.9.4、Android SDK 37.2 与 Build Tools 37.0.0。
 设置 ANDROID_HOME 后在此目录执行 gradle :app:testDebugUnitTest
 工程不包含发布签名和口令，生成的 release APK 需单独签名。
+
+v0.4.50  应用内浏览和隐藏播放
+正式包为 ARM64。恋听网打开“网页”再选集，内置 GeckoView 独立加载原站并通过网页音频播放，不打开外部浏览器。进度、暂停、倍速、定位和播完事件由应用和当前章节互通。失败后可点播放诊断选择“兼容重试”。其他书源的原站窗口使用系统 WebView。模拟器用本机音频网页验证控制，原站可用性需在实际网络下确认。
+GeckoView 的许可和源代码信息见 app/src/main/assets/reader/NOTICE.txt。
 
 v0.4.49  原站使用 Chrome
 书源原站、首页、备用线路、详情页 Chrome ↗ 和诊断内的原站试听都指定 com.android.chrome 打开 Chrome 自定义标签页。手机未安装或禁用 Chrome 时会提示，不会回到内置网页。恋听网试听使用所选章节移动站地址。打开原站后，原有播放暂停。

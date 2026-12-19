@@ -14,6 +14,14 @@ final class WebDeck {
     final Handler main=new Handler(Looper.getMainLooper());
     final Runnable changed,complete;
     private WebView view;
+    private BrowserPlayer browser;
+    boolean compatibility;
+    boolean embedded(){return browser!=null;}
+    void startBrowser(Context c,String url){
+        main.removeCallbacksAndMessages(null);
+        browser=new BrowserPlayer(this,url);
+        browser.start(c.getApplicationContext());
+    }
     String diagnostics="";
     private String chapter="",waitReason="网页未能播放本集";
     private ExoPlayer decoder;
@@ -69,6 +77,7 @@ final class WebDeck {
             if(site==BookSource.LIAN){
                 if(!LianPage.chapter(url)){fail("章节地址无效");return;}
                 chapter=url;
+                if(!compatibility){startBrowser(c,url);return;}
             }
             view=new WebView(c.getApplicationContext());
             final WebView current=view;
@@ -152,6 +161,7 @@ final class WebDeck {
     boolean recovering(){return decoder!=null;}
     void settings(float rate,float vol){
         speed=rate;volume=vol;
+        if(browser!=null)browser.settings();
         if(decoder!=null){decoder.setPlaybackSpeed(rate);decoder.setVolume(vol);}
     }
     // Use the exact URL from the selected hidden chapter.
@@ -276,6 +286,7 @@ final class WebDeck {
         });
     }
     void pause(){
+        if(browser!=null&&!closed){paused=true;browser.pause();return;}
         if(decoder!=null){
             paused=true;playing=false;main.removeCallbacks(sampleDecoder);
             position=decoder.getCurrentPosition();decoder.pause();return;
@@ -286,6 +297,7 @@ final class WebDeck {
         view.evaluateJavascript("(()=>{const a=window.__tsbCurrent;if(a)a.pause()})()",null);
     }
     boolean resume(){
+        if(paused&&!closed&&browser!=null){paused=false;browser.resume();return true;}
         if(paused&&!closed&&decoder!=null){
             paused=false;progressAt=SystemClock.elapsedRealtime();decoder.play();
             main.removeCallbacks(sampleDecoder);main.post(sampleDecoder);return true;
@@ -326,6 +338,7 @@ final class WebDeck {
     }
     void seek(long ms){
         revision++;seek=position=Math.max(0,ms);
+        if(browser!=null){browser.seek(position);return;}
         lastTime=-1;
         if(decoder!=null){decoder.seekTo(position);progressAt=SystemClock.elapsedRealtime();return;}
         if(active()&&view!=null){main.removeCallbacksAndMessages(null);poll();}
@@ -339,6 +352,7 @@ final class WebDeck {
         if(closed)return;
         closed=true;playing=false;main.removeCallbacksAndMessages(null);
         if(task!=null)task.cancel(true);
+        if(browser!=null){browser.close();browser=null;}
         if(decoder!=null){decoder.release();decoder=null;}
         destroyView();
     }

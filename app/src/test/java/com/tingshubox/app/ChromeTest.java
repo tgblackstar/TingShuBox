@@ -1,6 +1,6 @@
 package com.tingshubox.app;
 
-import android.content.Intent;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=31)
 public class ChromeTest {
-    @Test public void everySourceHasAChromeHome(){
+    @Test public void everySourceHasAnEmbeddedHome(){
         for(BookSource site:BookSource.values()){
             assertFalse(site.label,SourceWindow.target(site,site.home()).isEmpty());
             assertFalse(site.label,SourceWindow.target(site,site.catalog()).isEmpty());
@@ -30,10 +30,7 @@ public class ChromeTest {
             assertEquals("",SourceWindow.target(BookSource.LIAN,url));
         assertEquals("",SourceWindow.target(BookSource.BASE,"https://m.i275.com.evil.example/book.html?id=9"));
     }
-    @Test public void tabTargetsInstalledChromeEvenWithAnotherDefaultBrowser(){
-        Intent tab=SourceWindow.tab(null).intent;
-        assertEquals("com.android.chrome",tab.getPackage());
-        assertEquals(Intent.ACTION_VIEW,tab.getAction());
-        assertTrue(tab.hasExtra("android.support.customtabs.extra.SESSION"));
+    @Test public void siteUsesLocalWindow(){
+        assertTrue(android.app.Dialog.class.isAssignableFrom(SourceWindow.class));
     }
 }

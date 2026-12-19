@@ -45,6 +45,7 @@ public final class PlaybackService extends Service {
     String webStatus(){
         if(web==null)return "";
         if(!web.error.isEmpty())return web.error;
+        if(web.embedded())return web.playing?"网页·原站播放":web.active()?"网页·原站加载中":"已暂停";
         return web.ended?"已播完":web.playing?(web.recovering()?"网页·Cronet":"网页播放"):web.active()?(web.recovering()?"网页·Cronet 加载中":"网页加载中"):"已暂停";
     }
     void changeMode(Book target){
@@ -62,11 +63,15 @@ public final class PlaybackService extends Service {
         if(prefs.getBoolean("next"+albumId,true)&&player.getCurrentMediaItemIndex()+1<count)next();
         else webChanged();
     }
-    private void launchWeb(){
+    void retryCompatibility(){
+        if(web!=null&&webFailed()&&book!=null&&BookSource.of(book)==BookSource.LIAN)launchWeb(true);
+    }
+    private void launchWeb(){launchWeb(false);}
+    private void launchWeb(boolean compatibility){
         Track track=currentTrack();
         if(track==null)return;
         long start=web.position;
-        web.close();web=new WebDeck(this::webChanged,this::webEnded);
+        web.close();web=new WebDeck(this::webChanged,this::webEnded);web.compatibility=compatibility;
         configure();
         web.start(this,resolver,book,track,start);
         updateNotification();

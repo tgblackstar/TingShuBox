@@ -594,13 +594,13 @@ public class UiTest {
         }
     }
  }
- private Intent assertChrome(){
-    Intent intent=Shadows.shadowOf(a).getNextStartedActivity();
-    assertNotNull(intent);
-    assertEquals(Intent.ACTION_VIEW,intent.getAction());
-    assertEquals("com.android.chrome",intent.getPackage());
-    assertTrue(intent.hasExtra("android.support.customtabs.extra.SESSION"));
-    return intent;
+ private void checkWindow(BookSource s,String url)throws Exception{
+    SourceWindow dialog=(SourceWindow)f("window");
+    assertTrue(dialog.isShowing());assertSame(s,dialog.site);
+    assertTrue(s.label,s.accepts(dialog.start));
+    if(url!=null)assertEquals(url,dialog.start);
+    assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+    dialog.dismiss();
  }
  @Test public void websiteTabsUseSelectedSource() throws Exception {
     try(var control=Robolectric.buildActivity(FixtureActivity.class)){
@@ -611,10 +611,7 @@ public class UiTest {
             click(s.label);layout();
             assertNull(Shadows.shadowOf(a).getNextStartedActivity());
             click("原站 · 验证");
-            Intent intent=assertChrome();
-            assertTrue(s.label,s.accepts(intent.getDataString()));
-            assertNotNull(f("chromeSync"));
-            assertTrue(intent.hasExtra("android.support.customtabs.extra.MENU_ITEMS"));
+            checkWindow(s,null);
             layout();a.onBackPressed();layout();
         }
     }
@@ -816,9 +813,9 @@ public class UiTest {
         link.performClick();
         confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         confirm.getButton(-1).performClick();org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        assertEquals("https://m.ting55.com/book/701",assertChrome().getDataString());
-        click("Chrome ↗");
-        assertEquals("https://m.ting55.com/book/701",assertChrome().getDataString());
+        checkWindow(BookSource.LIAN,"https://m.ting55.com/book/701");
+        click("查看原站");
+        checkWindow(BookSource.LIAN,"https://m.ting55.com/book/701");
     }
  }
  @Test public void typingProviderNameDoesNotOpenSite()throws Exception{
