@@ -3,6 +3,7 @@ package com.tingshubox.app;
 import android.app.Instrumentation;
 import android.util.Base64;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -35,7 +36,8 @@ public class ChromeDeviceTest {
         for(int i=0;i<n;i++)b.put((byte)(128+24*Math.sin(i*Math.PI/10)));
         byte[] page=("<!doctype html><audio id=player src='data:audio/wav;base64,"+
             Base64.encodeToString(b.array(),Base64.NO_WRAP)+"'></audio>").getBytes();
-        try(ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
+        try(ActivityScenario<AudioFixtureActivity> foreground=ActivityScenario.launch(AudioFixtureActivity.class);
+            ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
             String url="http://127.0.0.1:"+server.getLocalPort()+"/book/701-1";
             new Thread(()->{
                 while(!server.isClosed())try(Socket s=server.accept()){
