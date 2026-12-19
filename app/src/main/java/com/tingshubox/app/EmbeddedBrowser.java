@@ -6,7 +6,6 @@ import android.graphics.*;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.FrameLayout;
-import com.alohamobile.bromium.BromiumInitializer;
 import org.chromium.android_webview.*;
 import org.chromium.base.Callback;
 import java.util.*;
@@ -28,11 +27,7 @@ final class EmbeddedBrowser extends FrameLayout {
         if(starting)return;
         starting=true;
         try{
-            BromiumInitializer.initializeAllAsync(context.getApplicationContext(),
-                R.array.chromium_key_systems,new BromiumInitializer.Listener(){
-                    @Override public void onReady(){finish(null);}
-                    @Override public void onFailure(Throwable e){finish(e);}
-                });
+            ChromiumRuntime.start(context.getApplicationContext(),EmbeddedBrowser::finish);
         }catch(RuntimeException|LinkageError e){finish(e);}
     }
     private static void finish(Throwable error){
@@ -45,6 +40,7 @@ final class EmbeddedBrowser extends FrameLayout {
     }
     EmbeddedBrowser(Context context,ChromiumClient client,boolean hidden){
         super(context);
+        if(!hidden)ChromiumRuntime.prepareCanvas();
         setFocusable(true);setFocusableInTouchMode(true);
         // Use Android's public software canvas, including when hosted by a hardware window.
         setLayerType(LAYER_TYPE_SOFTWARE,null);
