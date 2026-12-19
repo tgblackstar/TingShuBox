@@ -25,6 +25,7 @@ android {
         }
     }
     compileOptions {
+        coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
@@ -35,6 +36,7 @@ android {
     }
 }
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     implementation 'com.google.protobuf:protobuf-javalite:4.33.2'
     implementation 'com.google.guava:guava:33.5.0-android'
     implementation 'com.google.android.gms:play-services-base:18.7.0'
