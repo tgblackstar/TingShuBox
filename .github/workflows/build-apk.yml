@@ -20,11 +20,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify embedded ARM64 Chromium 157
         run: bash app/prepare-chromium.sh
-      - name: Java 17
+      - name: Java 25
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - name: Android SDK
         uses: android-actions/setup-android@v4
       - name: Install SDK packages
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v6
         with:

@@ -1,6 +1,6 @@
 听书盒子 v0.4.51 Android 工程
 版本号 61，应用 ID com.tingshubox.app.stable。
-编译环境为 JDK 17、Gradle 9.9.4、Android SDK 37.2 与 Build Tools 37.0.0。
+编译环境为 JDK 25、Gradle 9.9.4、Android SDK 37.2 与 Build Tools 37.0.0。
 设置 ANDROID_HOME 后在此目录执行 bash app/prepare-chromium.sh 下载并校验内核，再执行 gradle :app:testDebugUnitTest
 工程不包含发布签名和口令，生成的 release APK 需单独签名。
 
