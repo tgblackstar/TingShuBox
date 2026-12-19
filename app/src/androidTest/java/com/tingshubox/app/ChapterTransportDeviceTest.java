@@ -13,14 +13,13 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
-public class CronetDeviceTest {
+public class ChapterTransportDeviceTest {
     private static final String CLIP="https://storage.googleapis.com/exoplayer-test-media-0/play.mp3";
     private static final String PAGE="https://m.ting55.com/book/701-1";
     private final Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-    private final CronetAudio http=new CronetAudio(context,PAGE,"TingShuBox-Android-Test");
 
     @Test public void nativeTransportReadsPublicSampleAtOffset()throws Exception{
-        ChapterData d=new ChapterData(PAGE,http);
+        ChapterData d=new ChapterData(PAGE);
         try{
             d.open(new DataSpec.Builder().setUri(CLIP).setPosition(10).setLength(4).build());
             byte[] data=new byte[4];
@@ -30,7 +29,7 @@ public class CronetDeviceTest {
             assertArrayEquals(new byte[]{84,88,88,88},data);
         }finally{d.close();}
     }
-    @Test public void media3PlaysThroughCronet()throws Exception{
+    @Test public void media3PlaysThroughChapterTransport()throws Exception{
         ExecutorService worker=Executors.newSingleThreadExecutor();
         AtomicReference<ExoPlayer> ref=new AtomicReference<>();
         AtomicLong position=new AtomicLong();
@@ -40,7 +39,7 @@ public class CronetDeviceTest {
                 ExoPlayer p=new ExoPlayer.Builder(context).build();ref.set(p);
                 p.setVolume(0);
                 p.setMediaSource(new ChapterSource(MediaItem.fromUri(PAGE),worker,
-                    ignored->new SiteTracks.Stream(CLIP,PAGE),http));
+                    ignored->new SiteTracks.Stream(CLIP,PAGE)));
                 p.prepare();p.play();
             });
             for(int i=0;i<100&&position.get()<1000&&failure.get()==null;i++){

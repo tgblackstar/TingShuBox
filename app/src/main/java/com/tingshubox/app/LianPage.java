@@ -8,7 +8,7 @@ import org.json.JSONObject;
 
 /** Interpret the site's own player. Never expose a JS bridge, cookies or a signed URL in the UI. */
 final class LianPage {
-    static final int VISIBLE=0, HIDDEN=1, PROBE=2, CRONET=3;
+    static final int VISIBLE=0, HIDDEN=1, PROBE=2, COMPAT=3;
     static final class Failure extends IOException {
         Failure(String message){super(message);}
     }

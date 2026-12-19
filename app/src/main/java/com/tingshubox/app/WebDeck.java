@@ -28,7 +28,7 @@ final class WebDeck {
     private Context context;
     private ExecutorService worker;
     private long badSince,progressAt,lastTime=-1;
-    private String cronetError="";
+    private String decoderError="";
     private boolean decoded;
     private String resourceError="";
     private Future<?> task;
@@ -110,7 +110,7 @@ final class WebDeck {
                 if(!url.startsWith("https://"))throw new IOException();
                 view.loadDataWithBaseURL(bookId.substring(4),"<audio autoplay src=\""+android.text.TextUtils.htmlEncode(url)+"\"></audio>","text/html","UTF-8",null);
             }else{
-                SiteBrowser.load(view,site,url,site==BookSource.LIAN&&cronetError.isEmpty());
+                SiteBrowser.load(view,site,url,site==BookSource.LIAN&&decoderError.isEmpty());
             }
             deadline=SystemClock.elapsedRealtime()+45000;
             main.postDelayed(this::poll,300);
@@ -167,11 +167,10 @@ final class WebDeck {
     // Use the exact URL from the selected hidden chapter.
     // Release that WebView first. This single-track decoder never replaces the user's queue.
     private void stream(String url){
-        String agent=view.getSettings().getUserAgentString();
         revision++;main.removeCallbacksAndMessages(null);
         destroyView();
         playing=false;
-        diagnostics+="\n音频请求 · Cronet";
+        diagnostics+="\n音频请求 · Media3";
         try{
             decoder=new ExoPlayer.Builder(context).build();
             final ExoPlayer selected=decoder;
@@ -200,27 +199,26 @@ final class WebDeck {
                 }
             });
             MediaItem item=MediaItem.fromUri(chapter);
-            decoder.setMediaSource(new ChapterSource(item,worker,ignored->new SiteTracks.Stream(url,chapter),
-                    new CronetAudio(context,chapter,agent)),position);
+            decoder.setMediaSource(new ChapterSource(item,worker,ignored->new SiteTracks.Stream(url,chapter)),position);
             decoder.prepare();decoder.play();changed.run();
             progressAt=SystemClock.elapsedRealtime();
             main.post(sampleDecoder);
         }catch(RuntimeException e){decoderFailure("解码器启动失败");}
     }
-    // A chapter that played in the old WebView can still use it if Cronet cannot start.
+    // A chapter that played in the old WebView can still use it if Media3 cannot start.
     private void decoderFailure(String reason){
         if(closed)return;
-        if(decoded||paused||!cronetError.isEmpty()||reason.contains("受限")||reason.contains("验证")
+        if(decoded||paused||!decoderError.isEmpty()||reason.contains("受限")||reason.contains("验证")
                 ||reason.contains("请求过多")||reason.contains("音频失效")){
             fail("网页音频 · "+reason);return;
         }
-        cronetError=reason;
+        decoderError=reason;
         revision++;main.removeCallbacksAndMessages(null);
         ExoPlayer old=decoder;decoder=null;
         if(old!=null)old.release();
         resourceError="";playing=false;lastTime=-1;seek=position;
         waitReason="网页未能播放本集";
-        diagnostics="Cronet · "+reason+"\n已尝试隐藏网页";
+        diagnostics="Media3 · "+reason+"\n已尝试隐藏网页";
         open(context,BookSource.LIAN,"",chapter,false);
         changed.run();
     }
@@ -240,7 +238,7 @@ final class WebDeck {
             waitReason="未到达所选章节";
             main.postDelayed(this::poll,350);return;
         }
-        int mode=cronetError.isEmpty()?LianPage.CRONET:LianPage.HIDDEN;
+        int mode=decoderError.isEmpty()?LianPage.COMPAT:LianPage.HIDDEN;
         view.evaluateJavascript(LianPage.script(chapter,mode,speed,volume,seek,resourceError.isEmpty()),raw->{
             if(!active()||token!=revision||view==null)return;
             if(!LianPage.same(chapter,view.getUrl())){fail("页面已离开所选章节");return;}
@@ -248,9 +246,9 @@ final class WebDeck {
             try{
                 JSONArray s=new JSONArray(raw);
                 int code=s.optInt(0);
-                diagnostics=(cronetError.isEmpty()?"":"Cronet · "+cronetError+"\n隐藏网页重试\n")+LianPage.detail(s);
+                diagnostics=(decoderError.isEmpty()?"":"Media3 · "+decoderError+"\n隐藏网页重试\n")+LianPage.detail(s);
                 waitReason=LianPage.reason(s);
-                if(code==4&&mode==LianPage.CRONET){
+                if(code==4&&mode==LianPage.COMPAT){
                     String src=LianPage.media(chapter,s);
                     if(!src.isEmpty()&&!resourceError.contains("返回 ")){stream(src);return;}
                     if(resourceError.contains("返回 ")){fail(resourceError);return;}
@@ -258,7 +256,7 @@ final class WebDeck {
                 }
                 if(code==2){ended=true;position=0;close();complete.run();return;}
                 if(code==3){pause();changed.run();return;}
-                if(code==-4&&mode==LianPage.CRONET){
+                if(code==-4&&mode==LianPage.COMPAT){
                     decoderFailure("网页音频需要原播放器");return;
                 }
                 if(code==-5||code==-7||code==-4){fail(LianPage.reason(s));return;}
